@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Console</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Crect x=%271%27 y=%272%27 width=%2714%27 height=%279%27 rx=%271.5%27 fill=%27%232563eb%27/%3E%3Crect x=%276%27 y=%2712%27 width=%274%27 height=%271.5%27 fill=%27%232563eb%27/%3E%3Crect x=%274%27 y=%2713.5%27 width=%278%27 height=%271%27 rx=%27.5%27 fill=%27%232563eb%27/%3E%3C/svg%3E">
+<style>
+  :root { color-scheme: dark; --bg:#12151c; --card:#1b2029; --fg:#e6e9ef; --bd:#2b3240; --ac:#2563eb; --mut:#8c95a8; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:14px system-ui,sans-serif; }
+  body { display:flex; flex-direction:column; }
+  header { display:flex; align-items:center; gap:8px; padding:8px 14px; background:var(--card); border-bottom:1px solid var(--bd); }
+  header h1 { font-size:14px; margin:0 auto 0 0; font-weight:600; }
+  #state { font-size:12px; color:var(--mut); }
+  button { height:32px; padding:0 12px; font:inherit; color:var(--fg); background:var(--card); border:1px solid var(--bd); border-radius:6px; cursor:pointer; }
+  button:hover { border-color:var(--ac); }
+  #stage { flex:1; min-height:0; display:flex; align-items:center; justify-content:center; background:#282828; }
+  #rc_video { outline:none; cursor:default; flex:none; }
+  #msg { position:absolute; left:0; right:0; top:60px; text-align:center; color:var(--mut); pointer-events:none; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Console</h1>
+  <span id="state">connecting…</span>
+  <button id="cad">Ctrl+Alt+Del</button>
+  <button id="fs">Full screen</button>
+</header>
+<div id="stage"><canvas id="rc_video" tabindex="0" width="1024" height="768"></canvas></div>
+<div id="msg"></div>
+
+<!-- The iLO's own console engine (video decoder, renderer, keyboard/mouse) is loaded from the iLO at runtime
+     through the proxy. This page only provides the shell around it. -->
+<script src="/js/jquery.js"></script>
+<script>
+  window.iLOGlobal = { ie: false, cache: {} };
+  window.myIcons = {};
+  window.showIrcToast = function () {};
+  const store = {};
+  window.iLO = {
+    translateString: (k, d) => d || k,
+    alert: (m, cb) => { if (m && (m.messageKey || m.message)) document.getElementById('msg').textContent = String(m.message || m.messageKey).replace(/<[^>]*>/g, ''); cb && cb(true); },
+    confirm: (m, cb) => cb && cb(true),
+    getCookie: (n, k) => store[k], setCookie: (n, kv) => { store[kv[0]] = kv[1]; },
+  };
+  $.log = function () {};
+</script>
+<script src="/js/constants.js"></script>
+<script src="/js/pseudo-worker.js"></script>
+<script src="/js/ircKeyboardMouse.js"></script>
+<script src="/js/renderer.js"></script>
+<script>
+  const q = new URLSearchParams(location.search);
+  document.title = 'Console · ' + (q.get('name') || location.host);
+  document.getElementById('title').textContent = q.get('name') || 'Console';
+  const state = t => document.getElementById('state').textContent = t;
+  const sessionKey = (document.cookie.match(/(?:^|; )sessionKey=([^;]+)/) || [])[1];
+  if (!sessionKey) { state('no session'); }
+  else {
+    const r = window.renderer = new Renderer({ session: sessionKey, openCommand: 0, canvasId: 'rc_video', host: location.host, version: 5 });
+    r.onready = () => { state('connected'); document.getElementById('rc_video').focus(); };
+    r.onsizechange = (w, h) => { state(`${w} × ${h}`); document.getElementById('msg').textContent = ''; fitCanvas(); };
+    r.onstatuschange = m => { if (m) state(String(m).replace(/<[^>]*>/g, '')); };
+    r.onclose = () => { state('disconnected, reconnecting…'); setTimeout(() => location.reload(), 3000); };
+    // keep the iLO session alive while the screen is idle
+    setInterval(() => fetch('/json/session_info', { cache: 'no-store' }).catch(() => {}), 30000);
+    r.onhealthchange = r.onpowerchange = r.onvmchange = r.onlicensechange = () => {};
+    const call = f => { r.worker.call_func(f); document.getElementById('rc_video').focus(); };
+    document.getElementById('cad').onclick = () => call('ctrl_alt_del');
+  }
+  // scale the video to fill the window (keeps aspect ratio; mouse mapping uses the CSS size)
+  function fitCanvas() {
+    const c = document.getElementById('rc_video'), st = document.getElementById('stage');
+    if (!c.width || !c.height) return;
+    const k = Math.min(st.clientWidth / c.width, st.clientHeight / c.height);
+    c.style.width = Math.floor(c.width * k) + 'px'; c.style.height = Math.floor(c.height * k) + 'px';
+  }
+  addEventListener('resize', fitCanvas); document.addEventListener('fullscreenchange', () => setTimeout(fitCanvas, 100));
+  fitCanvas();
+  document.getElementById('fs').onclick = () => document.getElementById('stage').requestFullscreen();
+</script>
+</body>
+</html>

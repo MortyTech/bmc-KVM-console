@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Console</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Crect x=%271%27 y=%272%27 width=%2714%27 height=%279%27 rx=%271.5%27 fill=%27%232563eb%27/%3E%3Crect x=%276%27 y=%2712%27 width=%274%27 height=%271.5%27 fill=%27%232563eb%27/%3E%3Crect x=%274%27 y=%2713.5%27 width=%278%27 height=%271%27 rx=%27.5%27 fill=%27%232563eb%27/%3E%3C/svg%3E">
+<style>
+  :root { color-scheme: dark; --bg:#12151c; --card:#1b2029; --fg:#e6e9ef; --bd:#2b3240; --ac:#2563eb; --mut:#8c95a8; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:14px system-ui,sans-serif; }
+  body { display:flex; flex-direction:column; }
+  header { display:flex; align-items:center; gap:8px; padding:8px 14px; background:var(--card); border-bottom:1px solid var(--bd); }
+  header h1 { font-size:14px; margin:0 auto 0 0; font-weight:600; }
+  #state { font-size:12px; color:var(--mut); }
+  button { height:32px; padding:0 12px; font:inherit; color:var(--fg); background:var(--card); border:1px solid var(--bd); border-radius:6px; cursor:pointer; }
+  button:hover { border-color:var(--ac); }
+  #stage { flex:1; min-height:0; background:#282828; position:relative; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Console</h1>
+  <span id="state">connecting…</span>
+  <button id="cad">Ctrl+Alt+Del</button>
+  <button id="fs">Full screen</button>
+</header>
+<div id="stage"></div>
+
+<script type="module">
+import RFB from '/__static/novnc/core/rfb.js';
+
+const q = new URLSearchParams(location.search);
+document.title = 'Console · ' + (q.get('name') || location.host);
+document.getElementById('title').textContent = q.get('name') || 'Console';
+const state = t => document.getElementById('state').textContent = t;
+
+// The iDRAC wraps its VNC stream with a few vendor messages (type 0xF7). The first one asks the client
+// for a second key; the rest are status messages. This channel answers/removes them so a stock noVNC works.
+// total length of each vendor message (including the 0xF7 and type bytes); 0 / missing = variable
+const DELL_MSG_SIZE = { 161: 3, 162: 326, 164: 2, 165: 262, 166: 3, 167: 3, 168: 3, 169: 3, 170: 8, 171: 4,
+                        173: 6, 174: 2, 175: 114, 177: 9, 178: 3, 179: 2 };
+
+class DellChannel {
+  constructor(url, key2, hooks) {
+    this.key2 = key2; this.hooks = hooks || {};
+    this.onopen = this.onclose = this.onerror = this.onmessage = null;  // noVNC checks these exist
+    this.ws = new WebSocket(url, ['binary']);
+    this.ws.binaryType = 'arraybuffer';
+    this.ws.onopen = e => this.onopen && this.onopen(e);
+    this.ws.onclose = e => this.onclose && this.onclose(e);
+    this.ws.onerror = e => this.onerror && this.onerror(e);
+    this.ws.onmessage = e => {
+      let d = new Uint8Array(e.data);
+      // strip the vendor messages (0xF7 <type> ...) that precede or replace RFB data in a frame
+      while (d.length >= 2 && d[0] === 0xF7) {
+        const t = d[1];
+        if (t === 179) {
+          const k = Array.from(this.key2, c => c.charCodeAt(0));
+          this.ws.send(new Uint8Array([0xF7, 179, ...k, 0, 0, 0, 0, 0, 0, 0, 0]));
+        }
+        // session sharing: the iDRAC allows one console at a time unless the first one approves the second
+        if (t === 164 && this.hooks.onShared) this.hooks.onShared();
+        if (t === 165 && d.length >= 6 && this.hooks.onShareRequest) {
+          const id = [d[2], d[3], d[4], d[5]];
+          let name = ''; for (let i = 6; i < Math.min(d.length, 262) && d[i]; i++) name += String.fromCharCode(d[i]);
+          this.hooks.onShareRequest(id, name);
+        }
+        if (t === 166 && d.length >= 3 && this.hooks.onApproved) this.hooks.onApproved(d[2]);
+        const n = DELL_MSG_SIZE[t];
+        if (!n || n >= d.length) { d = d.subarray(0, 0); break; }   // unknown/variable: drop the rest of the frame
+        d = d.subarray(n);
+      }
+      if (d.length) this.onmessage && this.onmessage({ data: d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength) });
+    };
+  }
+  get binaryType() { return this.ws.binaryType; }
+  set binaryType(v) { this.ws.binaryType = v; }
+  get readyState() { return this.ws.readyState; }
+  get protocol() { return this.ws.protocol; }
+  send(d) { this.ws.send(d); }
+  close(c, r) { this.ws.close(c, r); }
+}
+
+async function start() {
+  // Ask the iDRAC for a console key (the proxy supplies the login session)
+  const r = await fetch('/sysmgmt/2015/server/vconsole', { cache: 'no-store' });
+  if (!r.ok) throw new Error('iDRAC refused the console request (HTTP ' + r.status + ')');
+  const loc = new URL((await r.json()).Location);
+  const key1 = loc.searchParams.get('VCSID'), key2 = loc.searchParams.get('VCSID2');
+  let note = '';
+  let rfb = null;
+  let reloading = false;
+  const hooks = {
+    // we joined while another console is open: ask to share and wait for that console to approve
+    onShared: () => {
+      note = 'Another console is open, taking it over…'; state(note);
+      channel.send(new Uint8Array([0xF7, 0, 244]));
+      // a live viewer approves within a second; if nobody answers it is a dead session, so end it and reconnect
+      setTimeout(() => {
+        if (note.startsWith('Another console')) { reloading = true; fetch('/__takeover', { method: 'POST' }).then(() => location.reload()); }
+      }, 2500);
+    },
+    // somebody else wants to join this console: approve with full access
+    onShareRequest: (id, who) => {
+      channel.send(new Uint8Array([0xF7, 0, 245, 0, ...id]));
+      note = `${who || 'Another viewer'} joined this console`; state(note); setTimeout(() => { note = ''; }, 6000);
+    },
+    onApproved: mode => {
+      if (mode === 0) note = '';
+      else if (mode === 1) { note = 'View only'; if (rfb) rfb.viewOnly = true; }
+      else note = 'Access denied by the other console';
+      state(note || 'connected');
+    },
+  };
+  const channel = new DellChannel(`wss://${location.host}/vnc/vconsole?vck=${key1}`, key2, hooks);
+  rfb = new RFB(document.getElementById('stage'), channel, { shared: true });
+  rfb.scaleViewport = true;
+  rfb.resizeSession = false;
+  rfb.addEventListener('connect', () => {
+    state('connected'); rfb.focus();
+    // the iDRAC drops idle viewers that stop sending its heartbeat message
+    setInterval(() => { if (channel.readyState === 1) channel.send(new Uint8Array([0xF7, 0, 246])); }, 20000);
+  });
+  // show the remote resolution, like the HPE page does
+  setInterval(() => {
+    const c = document.querySelector('#stage canvas');
+    if (c && c.width > 1 && rfb._rfbConnectionState === 'connected') state(note || `${c.width} × ${c.height}`);
+  }, 1000);
+  rfb.addEventListener('disconnect', () => { if (reloading) return; state('disconnected, reconnecting…'); setTimeout(() => location.reload(), 3000); });
+  document.getElementById('cad').onclick = () => { rfb.sendCtrlAltDel(); rfb.focus(); };
+  document.getElementById('fs').onclick = () => document.getElementById('stage').requestFullscreen();
+  window.rfb = rfb;
+  // keep the iDRAC session alive while the screen is idle
+  setInterval(() => fetch('/sysmgmt/2015/bmc/info', { cache: 'no-store' }).catch(() => {}), 30000);
+}
+start().catch(e => state(String(e.message || e)));
+</script>
+</body>
+</html>

@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BMC Console</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f5f6f8; --card:#fff; --fg:#1d2330; --mut:#6b7385; --bd:#dde1e8; --ac:#2563eb; --ok:#16a34a; --warn:#d97706; --bad:#dc2626; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#12151c; --card:#1b2029; --fg:#e6e9ef; --mut:#8c95a8; --bd:#2b3240; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 system-ui,sans-serif; background:var(--bg); color:var(--fg); }
+  header { display:flex; align-items:center; gap:10px; padding:12px 20px; background:var(--card); border-bottom:1px solid var(--bd); }
+  header h1 { font-size:16px; margin:0 auto 0 0; }
+  main { padding:20px; }
+  button, input, select { height:32px; padding:0 12px; font:inherit; color:var(--fg); background:var(--card); border:1px solid var(--bd); border-radius:6px; }
+  button { cursor:pointer; }
+  button:hover { border-color:var(--ac); }
+  button.primary { background:var(--ac); border-color:var(--ac); color:#fff; }
+  button.danger:hover { border-color:var(--bad); color:var(--bad); }
+  button:disabled { opacity:.5; cursor:default; }
+  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--bd); border-radius:8px; overflow:hidden; }
+  th, td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--bd); vertical-align:middle; }
+  th { font-size:12px; text-transform:uppercase; color:var(--mut); }
+  tr:last-child td { border-bottom:0; }
+  .mut { color:var(--mut); font-size:12px; }
+  .pill { display:inline-block; padding:2px 8px; border-radius:10px; font-size:12px; border:1px solid var(--bd); }
+  .On, .OK { color:var(--ok); border-color:var(--ok); }
+  .Off, .Warning { color:var(--warn); border-color:var(--warn); }
+  .Critical, .err { color:var(--bad); border-color:var(--bad); }
+  .row-actions { display:flex; gap:6px; flex-wrap:wrap; }
+  dialog { border:1px solid var(--bd); border-radius:10px; background:var(--card); color:var(--fg); padding:20px; width:420px; }
+  dialog::backdrop { background:rgba(0,0,0,.4); }
+  label { display:block; margin-bottom:10px; font-size:12px; color:var(--mut); }
+  label input { display:block; width:100%; margin-top:4px; }
+  .dlg-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:14px; }
+  #toast { position:fixed; bottom:20px; right:20px; padding:10px 16px; border-radius:8px; background:var(--card); border:1px solid var(--bd); display:none; max-width:420px; }
+  #toast.bad { border-color:var(--bad); color:var(--bad); }
+  .menu { position:fixed; z-index:50; min-width:190px; padding:4px; background:var(--card); border:1px solid var(--bd); border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,.25); display:none; }
+  .menu button { display:block; width:100%; height:32px; text-align:left; border:0; background:transparent; }
+  .menu button:hover { background:var(--bg); }
+  .menu button.danger { color:var(--bad); }
+  .menu hr { border:0; border-top:1px solid var(--bd); margin:4px 0; }
+  #confirm { width:400px; }
+  #confirm h3 { margin:0 0 8px; }
+  #confirm p { margin:0; color:var(--mut); }
+  button.primary.danger { background:var(--bad); border-color:var(--bad); color:#fff; }
+  .empty { padding:40px; text-align:center; color:var(--mut); }
+</style>
+</head>
+<body>
+<header>
+  <h1>BMC Console</h1>
+  <button id="refresh">Refresh</button>
+  <button id="add" class="primary">Add server</button>
+</header>
+<main>
+  <table>
+    <thead><tr><th>Name</th><th>Address</th><th>Hardware</th><th>Power</th><th>Health</th><th>Actions</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+</main>
+
+<dialog id="dlg">
+  <form method="dialog" id="form">
+    <h3 id="dlgTitle" style="margin-top:0">Add server</h3>
+    <label>Name<input name="name" required></label>
+    <label>BMC address (IP or hostname)<input name="address" required></label>
+    <label>Port<input name="port" type="number" value="443" required></label>
+    <label>Username<input name="username" required></label>
+    <label>Password<input name="password" type="password" autocomplete="new-password"></label>
+    <label>Notes<input name="notes"></label>
+    <div class="dlg-actions">
+      <button type="button" id="cancel">Cancel</button>
+      <button type="submit" class="primary">Save</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="confirm">
+  <h3 id="cTitle"></h3>
+  <p id="cMsg"></p>
+  <div class="dlg-actions">
+    <button type="button" id="cNo">Cancel</button>
+    <button type="button" id="cYes" class="primary">Confirm</button>
+  </div>
+</dialog>
+<div id="menu" class="menu"></div>
+<div id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+let servers = [], editId = null;
+
+function toast(msg, bad) {
+  const t = $('#toast'); t.textContent = msg; t.className = bad ? 'bad' : ''; t.style.display = 'block';
+  clearTimeout(t._t); t._t = setTimeout(() => t.style.display = 'none', 4000);
+}
+async function api(method, url, body) {
+  const r = await fetch(url, { method, headers: {'Content-Type':'application/json'}, body: body ? JSON.stringify(body) : undefined });
+  if (!r.ok) { let d = r.statusText; try { d = (await r.json()).detail || d; } catch {} throw new Error(typeof d === 'string' ? d : JSON.stringify(d)); }
+  return r.status === 204 ? null : r.json();
+}
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+function render() {
+  const tb = $('#rows');
+  if (!servers.length) { tb.innerHTML = '<tr><td colspan="6" class="empty">No servers yet. Click "Add server".</td></tr>'; return; }
+  tb.innerHTML = servers.map(s => {
+    const hw = s.loading && !s.model ? '<span class="mut">loading…</span>'
+      : s.error ? `<span class="pill err" title="${esc(s.error)}">${esc(s.error)}</span>`
+      : `${esc(s.brand)} ${esc(s.model)}<div class="mut">${esc(s.serial)} · ${esc(s.cpu)} · ${esc(s.memory_gib)} GiB · BIOS ${esc(s.bios)}</div>`;
+    return `<tr>
+      <td><b>${esc(s.name)}</b><div class="mut">${esc(s.notes)}</div></td>
+      <td>${esc(s.address)}:${esc(s.port)}</td>
+      <td>${hw}</td>
+      <td>${s.power ? `<span class="pill ${esc(s.power)}">${esc(s.power)}</span>` : '-'}</td>
+      <td>${s.health ? `<span class="pill ${esc(s.health)}">${esc(s.health)}</span>` : '-'}</td>
+      <td><div class="row-actions">
+        <button data-id="${s.id}" data-menu="power"${s.error ? ' disabled' : ''}>Power ▾</button>
+        <button data-id="${s.id}" data-menu="boot"${s.error ? ' disabled' : ''}>Boot once ▾</button>
+        <button data-id="${s.id}" data-act="console"${s.error ? ' disabled' : ''}>Console</button>
+        <button data-id="${s.id}" data-act="edit">Edit</button>
+        <button data-id="${s.id}" data-act="del" class="danger">Delete</button>
+      </div></td></tr>`;
+  }).join('');
+}
+
+async function load() {
+  try {
+    const list = await api('GET', '/api/servers');
+    // keep what we already know about each server so rows do not blank out while refreshing
+    const old = Object.fromEntries(servers.map(x => [x.id, x]));
+    servers = list.map(x => ({ ...(old[x.id] || {}), ...x, loading: true }));
+    render();
+    await Promise.all(servers.map(async (s, i) => {
+      try { servers[i] = { ...s, ...(await api('GET', `/api/servers/${s.id}/status`)), loading: false }; }
+      catch (e) { servers[i] = { ...s, error: e.message, loading: false }; }
+      render();
+    }));
+  } catch (e) { toast(e.message, true); }
+}
+
+$('#refresh').onclick = async () => { const b = $('#refresh'); b.disabled = true; await load(); b.disabled = false; };
+$('#add').onclick = () => openDlg(null);
+$('#cancel').onclick = () => $('#dlg').close();
+
+function openDlg(s) {
+  editId = s ? s.id : null;
+  $('#dlgTitle').textContent = s ? 'Edit server' : 'Add server';
+  const f = $('#form');
+  f.name.value = s?.name ?? ''; f.address.value = s?.address ?? ''; f.port.value = s?.port ?? 443;
+  f.username.value = s?.username ?? ''; f.password.value = ''; f.notes.value = s?.notes ?? '';
+  f.password.placeholder = s ? 'leave empty to keep current' : '';
+  f.password.required = !s;
+  $('#dlg').showModal();
+}
+$('#form').onsubmit = async e => {
+  const f = e.target;
+  const body = { name: f.name.value.trim(), address: f.address.value.trim(), port: +f.port.value,
+                 username: f.username.value.trim(), password: f.password.value || null, notes: f.notes.value };
+  try {
+    await (editId ? api('PUT', `/api/servers/${editId}`, body) : api('POST', '/api/servers', body));
+    toast('Saved'); load();
+  } catch (err) { toast(err.message, true); }
+};
+
+// ---- in-page confirmation (replaces the browser's native confirm) ----
+function ask(title, msg, label = 'Confirm', danger = false) {
+  return new Promise(res => {
+    $('#cTitle').textContent = title; $('#cMsg').textContent = msg;
+    const yes = $('#cYes'); yes.textContent = label; yes.classList.toggle('danger', danger);
+    const d = $('#confirm');
+    const done = v => { d.close(); res(v); };
+    yes.onclick = () => done(true); $('#cNo').onclick = () => done(false);
+    d.oncancel = () => res(false);
+    d.showModal(); (danger ? $('#cNo') : yes).focus();
+  });
+}
+
+// ---- dropdown menus ----
+const MENUS = {
+  power: [['on', 'Power on'], ['shutdown', 'Graceful shutdown'], ['restart', 'Graceful restart'], '-',
+          ['off', 'Force off', 1], ['reset', 'Force restart', 1], ['cycle', 'Power cycle', 1]],
+  boot: [['pxe', 'PXE'], ['bios', 'BIOS setup'], ['hdd', 'Hard disk'], ['cd', 'CD/DVD'], '-', ['none', 'Clear override']],
+};
+const menu = $('#menu');
+function closeMenu() { menu.style.display = 'none'; }
+function openMenu(btn) {
+  const kind = btn.dataset.menu, id = btn.dataset.id;
+  menu.innerHTML = MENUS[kind].map(i => i === '-' ? '<hr>' :
+    `<button data-kind="${kind}" data-id="${id}" data-v="${i[0]}"${i[2] ? ' class="danger"' : ''}>${esc(i[1])}</button>`).join('');
+  const r = btn.getBoundingClientRect();
+  menu.style.display = 'block';
+  const h = menu.offsetHeight;
+  menu.style.left = Math.min(r.left, innerWidth - menu.offsetWidth - 8) + 'px';
+  menu.style.top = (r.bottom + h + 8 > innerHeight ? r.top - h - 4 : r.bottom + 4) + 'px';
+}
+document.addEventListener('click', e => { if (!e.target.closest('#menu') && !e.target.closest('[data-menu]')) closeMenu(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu(); });
+addEventListener('scroll', closeMenu, true); addEventListener('resize', closeMenu);
+
+menu.addEventListener('click', async e => {
+  const b = e.target.closest('button[data-v]'); if (!b) return;
+  closeMenu();
+  const s = servers.find(x => x.id == b.dataset.id), kind = b.dataset.kind, v = b.dataset.v, label = b.textContent;
+  const what = kind === 'power' ? `Power action "${label}"` : `Boot once: "${label}"`;
+  const risky = kind === 'power' && v !== 'on';
+  if (!await ask(`${s.name}`, `${what} will be sent to ${s.address}. Continue?`, label, risky)) return;
+  try {
+    await api('POST', `/api/servers/${s.id}/${kind}`, kind === 'power' ? { action: v } : { target: v });
+    toast(`${s.name}: ${label} sent`);
+    setTimeout(load, 3000);
+  } catch (err) { toast(`${s.name}: ${err.message}`, true); }
+});
+
+$('#rows').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.menu) { e.stopPropagation(); return menu.style.display === 'block' && menu.dataset.for === b.dataset.id + b.dataset.menu ? closeMenu() : (menu.dataset.for = b.dataset.id + b.dataset.menu, openMenu(b)); }
+  const s = servers.find(x => x.id == b.dataset.id);
+  if (b.dataset.act === 'edit') openDlg(s);
+  if (b.dataset.act === 'console') {
+    const w = window.open('', '_blank');
+    b.disabled = true;
+    try { const r = await api('POST', `/api/servers/${s.id}/console`); w.location = r.url; }
+    catch (err) { w.close(); toast(`${s.name}: ${err.message}`, true); }
+    b.disabled = false;
+  }
+  if (b.dataset.act === 'del' && await ask(`Delete ${s.name}?`, 'The server is removed from the panel only. The server itself is not touched.', 'Delete', true)) {
+    try { await api('DELETE', `/api/servers/${s.id}`); load(); } catch (err) { toast(err.message, true); }
+  }
+});
+load();
+</script>
+</body>
+</html>

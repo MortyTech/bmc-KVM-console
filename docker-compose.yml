@@ -1,0 +1,22 @@
+services:
+  bmc-kvm-console:
+    build: .
+    container_name: bmc-kvm-console
+    restart: unless-stopped
+    # Host networking: the panel must reach the BMC network and open the console ports on the host.
+    network_mode: host
+    environment:
+      # Where the panel listens. Default is localhost only; set your management IP to use it from other machines.
+      PANEL_HOST: 127.0.0.1
+      PANEL_PORT: "8095"
+      # Where the per-server console listeners (HTTPS, ports CONSOLE_PORTS) listen. Must be reachable by your browser.
+      CONSOLE_BIND: 127.0.0.1
+      # CONSOLE_PORTS: 26200-26299
+      # Name or IP your browser uses to reach this host. Used for the console links and the generated certificate.
+      # CONSOLE_PUBLIC_HOST: bmc.example.internal
+      # CONSOLE_CERT_NAMES: bmc.example.internal,10.0.0.5
+      # Use your own certificate instead of the generated self-signed one:
+      # CONSOLE_TLS_CERT: /data/tls.crt
+      # CONSOLE_TLS_KEY: /data/tls.key
+    volumes:
+      - ./data:/data
