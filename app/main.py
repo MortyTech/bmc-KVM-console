@@ -265,7 +265,7 @@ async def close_console(sid: int):
 
 @app.get("/")
 def index():
-    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})   # always the deployed page
+    return FileResponse(STATIC / "ui" / "index.html", headers={"Cache-Control": "no-cache"})   # always the deployed page
 
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")

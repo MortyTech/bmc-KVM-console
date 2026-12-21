@@ -169,13 +169,17 @@ browsers trust (for example from your internal CA) to remove the warning.
 ```bash
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
+(cd frontend && npm ci && npm run build)      # the web UI, into app/static/ui
 DATA_DIR=./data uvicorn app.main:app --reload
 ```
+
+For live reload of the UI, run `npm run dev` in `frontend/` next to it and open <http://localhost:5173/static/ui/>.
 
 - `app/redfish.py`: Redfish client (status, power, boot-once, load, IPMI over LAN, virtual media)
 - `app/inventory.py`: storage, network adapter and PCIe inventory (standard Redfish and the iLO OEM resources)
 - `app/proxy.py`: per-server console proxy and the BMC logins
-- `app/static/`: the web UI and the two viewers (`dell-viewer.html`, `ilo-viewer.html`), with the shared
+- `frontend/`: the web UI (React, TypeScript, Fluent UI v9, built with Vite)
+- `app/static/`: the two console viewers (`dell-viewer.html`, `ilo-viewer.html`), with the shared
   on-screen keyboard / paste (`osk.js`) and power menu (`power.js`)
 - `app/static/novnc/`: vendored noVNC 1.5.0 (MPL-2.0, see its `LICENSE.txt`)
 
