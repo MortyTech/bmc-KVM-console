@@ -19,6 +19,8 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from pathlib import Path
 
+from .redfish import Redfish, RedfishError
+
 STATIC_DIR = Path(__file__).parent / "static"
 VIEWERS = {"Dell": STATIC_DIR / "dell-viewer.html", "HPE": STATIC_DIR / "ilo-viewer.html"}
 IDLE_SECONDS = 900
@@ -36,17 +38,29 @@ class BmcSession:
 
     def __init__(self, brand, address, port, user, password):
         self.brand, self.user, self.password = brand, user, password
+        self.address, self.port = address, port
         self.host = f"{address}:{port}"
         self.base = f"https://{self.host}"
         self.cookies: dict[str, str] = {}
         self.extra: dict[str, str] = {}
         self.http = httpx.AsyncClient(verify=False, timeout=20, follow_redirects=False)
+        self._relogin = asyncio.Lock()
+        self.gen = 0   # bumped on every login, so parallel 401s on one session lead to a single re-login
+
+    async def relogin(self, seen_gen):
+        """Log in again after a 401, once per expired session: the BMC allows only a few sessions."""
+        async with self._relogin:
+            if self.gen != seen_gen:
+                return          # another request already logged in again
+            await self.end_session()
+            await self.login()
 
     @property
     def entry(self):
         return "/__viewer"
 
     async def login(self):
+        self.gen += 1
         self.cookies, self.extra = {}, {}
         try:
             if self.brand == "Dell":
@@ -96,6 +110,17 @@ class BmcSession:
             pass
         return n
 
+    async def end_session(self):
+        """Log the current BMC session out (best effort), keeping the HTTP client."""
+        try:
+            if self.brand == "Dell" and self.cookies:
+                await self.http.delete(self.base + "/sysmgmt/2015/bmc/session",
+                                       headers={"Cookie": self._cookie(), **self.extra})
+            elif getattr(self, "logout_url", None):
+                await self.http.delete(self.logout_url, headers={"X-Auth-Token": self.cookies.get("sessionKey", "")})
+        except Exception:
+            pass
+
     async def logout(self):
         try:
             if self.brand == "Dell":
@@ -112,7 +137,7 @@ class BmcSession:
         return "; ".join(f"{k}={v}" for k, v in self.cookies.items())
 
     def upstream_headers(self, req_headers):
-        h = {k: v for k, v in req_headers.items() if k.lower() not in HOP | {"cookie", "origin", "referer",
+        h = {k: v for k, v in req_headers.items() if k.lower() not in HOP | {"cookie", "origin", "referer", "xsrf-token",
                                                                             "sec-websocket-key",
                                                                             "sec-websocket-version",
                                                                             "sec-websocket-extensions"}}
@@ -142,23 +167,51 @@ class ConsoleProxy:
         s = self.sess
         if request.url.path == "/__takeover" and request.method == "POST":
             return Response(json.dumps({"closed": await s.kill_console_sessions()}), media_type="application/json")
+        if request.url.path == "/__power" and request.method in ("GET", "POST"):
+            return await self.power(request)
         if request.url.path == "/favicon.ico":
             return Response(status_code=204)  # never show the BMC vendor's icon
         if request.url.path == "/__viewer":
             return Response(VIEWERS.get(s.brand, VIEWERS["HPE"]).read_text(), media_type="text/html",
                             headers={"Cache-Control": "no-store"})
-        if request.url.path.startswith("/__static/novnc/") and ".." not in request.url.path:
+        if (request.url.path.startswith("/__static/novnc/") or request.url.path in ("/__static/osk.js", "/__static/power.js")) \
+                and ".." not in request.url.path:
             f = STATIC_DIR / request.url.path[len("/__static/"):]
             if f.is_file():
                 mt = "text/javascript" if f.suffix == ".js" else "text/plain"
-                return Response(f.read_bytes(), media_type=mt, headers={"Cache-Control": "max-age=3600"})
+                cc = "max-age=3600" if "/novnc/" in request.url.path else "no-cache"   # our own scripts change often
+                return Response(f.read_bytes(), media_type=mt, headers={"Cache-Control": cc})
             return Response("not found", status_code=404)
+        if request.url.path == "/__bmc_web":
+            # the BMC's own web UI, already logged in with the proxy's session
+            if s.brand == "Dell":
+                if not s.extra.get("XSRF-TOKEN"):
+                    try:
+                        await s.relogin(s.gen)
+                    except LoginError as e:
+                        return Response(str(e), status_code=502)
+                # the iDRAC 9 UI takes its session token from the URL it lands on after login
+                loc = f"/restgui/index.html?{s.extra['XSRF-TOKEN']}#/"
+            else:
+                loc = "/"   # iLO reads the sessionKey cookie the proxy sets
+            return Response(status_code=302, headers={"Location": loc, "Cache-Control": "no-store"})
         if request.url.path == "/__bmc_launch" and s.brand == "Dell":
             return await self.launch_dell(request)
         url = s.base + request.url.path + (("?" + request.url.query) if request.url.query else "")
         body = await request.body()
+        # iDRAC web UI login form: log in with the stored credentials whatever was typed
+        dell_login = s.brand == "Dell" and request.method == "POST" and request.url.path == "/sysmgmt/2015/bmc/session"
+        if dell_login:   # the UI's login replaces the proxy's own session: end that one first
+            async with s._relogin:
+                await s.end_session()
+                s.gen += 1
         for attempt in (0, 1):
-            req = s.http.build_request(request.method, url, content=body, headers=s.upstream_headers(request.headers))
+            gen = s.gen
+            hdrs = s.upstream_headers(request.headers)
+            if dell_login:
+                hdrs = {k: v for k, v in hdrs.items() if k.lower() not in ("user", "password", "cookie", "xsrf-token")}
+                hdrs["user"], hdrs["password"] = f'"{s.user}"', f'"{s.password}"'
+            req = s.http.build_request(request.method, url, content=body, headers=hdrs)
             try:
                 r = await s.http.send(req, stream=True)
             except httpx.HTTPError as e:
@@ -166,7 +219,7 @@ class ConsoleProxy:
             if r.status_code in (401, 403) and attempt == 0 and not request.url.path.startswith("/json/login"):
                 await r.aclose()
                 try:
-                    await s.login()
+                    await s.relogin(gen)
                 except LoginError as e:
                     return Response(str(e), status_code=502)
                 continue
@@ -183,8 +236,10 @@ class ConsoleProxy:
             if kl == "location":
                 v = v.replace(s.base, "")
             headers[k] = v
-        # Hand the XSRF token to the SPA the same way the BMC login would
+        # Hand the XSRF token to the SPA the same way the BMC login would (once: the passthrough copy may
+        # differ only in case, and two copies reach the browser as "tok, tok")
         if "xsrf-token" in r.headers:
+            headers = {k: v for k, v in headers.items() if k.lower() != "xsrf-token"}
             headers["XSRF-TOKEN"] = r.headers["xsrf-token"]
 
         resp_cookies = []
@@ -202,6 +257,25 @@ class ConsoleProxy:
         for c in resp_cookies:
             resp.headers.append("set-cookie", c)
         return resp
+
+    async def power(self, request: Request):
+        """Power state (GET) or a power action (POST {"action": ...}) for this console's server, via Redfish."""
+        s = self.sess
+        action = (await request.json()).get("action") if request.method == "POST" else None
+
+        def run():
+            rf = Redfish(s.address, s.port, s.user, s.password)
+            try:
+                if action:
+                    rf.power(action)
+                return {"ok": True, "power": rf.status().get("power")}
+            finally:
+                rf.close()
+        try:
+            out = await asyncio.to_thread(run)
+        except RedfishError as e:
+            return Response(json.dumps({"error": str(e)}), status_code=502, media_type="application/json")
+        return Response(json.dumps(out), media_type="application/json", headers={"Cache-Control": "no-store"})
 
     async def launch_dell(self, request: Request):
         """Ask the iDRAC for the virtual console URL and point it at this proxy."""

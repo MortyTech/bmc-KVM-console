@@ -22,6 +22,8 @@
   th, td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--bd); vertical-align:middle; }
   th { font-size:12px; text-transform:uppercase; color:var(--mut); }
   tr:last-child td { border-bottom:0; }
+  #rows tr:not(:has(.empty)) td { transition:background .12s; }
+  #rows tr:not(:has(.empty)):hover td { background:color-mix(in srgb, var(--ac) 10%, var(--card)); }
   .mut { color:var(--mut); font-size:12px; }
   .pill { display:inline-block; padding:2px 8px; border-radius:10px; font-size:12px; border:1px solid var(--bd); }
   .On, .OK { color:var(--ok); border-color:var(--ok); }
@@ -41,10 +43,46 @@
   .menu button.danger { color:var(--bad); }
   .menu hr { border:0; border-top:1px solid var(--bd); margin:4px 0; }
   #confirm { width:400px; }
+  #vmDlg { width:600px; } #vmDlg input[type=url] { font-family:ui-monospace,monospace; font-size:13px; }
   #confirm h3 { margin:0 0 8px; }
   #confirm p { margin:0; color:var(--mut); }
   button.primary.danger { background:var(--bad); border-color:var(--bad); color:#fff; }
   .empty { padding:40px; text-align:center; color:var(--mut); }
+  #rows tr:not(:has(.empty)) { cursor:pointer; }
+  #detail { display:none; }
+  body.detail #list { display:none; } body.detail #detail { display:block; }
+  .dhead { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:6px; }
+  .dhead h2 { margin:0 6px 0 0; font-size:20px; }
+  .dhead .sp { margin-left:auto; }
+  .sum { color:var(--mut); margin-bottom:18px; }
+  .card { background:var(--card); border:1px solid var(--bd); border-radius:8px; padding:14px 16px; margin-bottom:16px; }
+  .card h3 { margin:0 0 10px; font-size:15px; }
+  .card h4 { margin:14px 0 6px; font-size:13px; color:var(--mut); font-weight:600; }
+  .card h4:first-of-type { margin-top:4px; }
+  .card table { border:0; border-radius:0; }
+  .card th, .card td { padding:6px 10px; font-size:13px; }
+  .card tr:hover td { background:color-mix(in srgb, var(--ac) 6%, var(--card)); }
+  .sub { border-top:1px solid var(--bd); padding-top:12px; margin-top:12px; }
+  .sub:first-of-type { border-top:0; padding-top:0; margin-top:0; }
+  .subh { display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; margin-bottom:6px; }
+  .subh b { font-size:14px; }
+  .mono { font-family:ui-monospace,monospace; font-size:12.5px; }
+  button.copy { height:22px; width:24px; padding:0; margin-left:6px; vertical-align:middle; color:var(--mut); display:inline-flex; align-items:center; justify-content:center; }
+  button.copy:hover { color:var(--ac); } button.copy.done { color:var(--ok); border-color:var(--ok); }
+  .ipmi { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+  .vm-form { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin:12px 0 6px; }
+  .vm-form input[type=url] { flex:1; min-width:320px; font-family:ui-monospace,monospace; font-size:13px; }
+  .chk { display:flex; align-items:center; gap:6px; margin:0; font-size:13px; color:var(--fg); }
+  .chk input { height:auto; width:auto; margin:0; display:inline-block; }
+  .Inserted { color:var(--ac); border-color:var(--ac); }
+  .meters { display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:14px 24px; }
+  .meter .ml { display:flex; justify-content:space-between; margin-bottom:5px; }
+  .meter .bar { height:8px; border-radius:4px; background:color-mix(in srgb, var(--fg) 14%, var(--card)); overflow:hidden; }
+  .meter .bar i { display:block; height:100%; min-width:3px; transition:width .4s; }
+  .meter .bar i.zero { opacity:.45; }
+  .meter .mut { margin-top:4px; }
+  .Up, .LinkUp, .Enabled { color:var(--ok); border-color:var(--ok); }
+  .Down, .Disabled { color:var(--mut); }
 </style>
 </head>
 <body>
@@ -54,10 +92,13 @@
   <button id="add" class="primary">Add server</button>
 </header>
 <main>
+ <div id="list">
   <table>
     <thead><tr><th>Name</th><th>Address</th><th>Hardware</th><th>Power</th><th>Health</th><th>Actions</th></tr></thead>
     <tbody id="rows"></tbody>
   </table>
+ </div>
+ <div id="detail"></div>
 </main>
 
 <dialog id="dlg">
@@ -74,6 +115,19 @@
       <button type="submit" class="primary">Save</button>
     </div>
   </form>
+</dialog>
+<dialog id="vmDlg">
+  <h3 style="margin-top:0">Virtual CD/DVD from a URL</h3>
+  <p class="mut" id="vmFor" style="margin:0 0 12px"></p>
+  <div id="vmState" class="ipmi" style="margin-bottom:12px"></div>
+  <label>Image address (http, https, nfs or cifs)<input id="vmUrl" type="url" placeholder="http://server/path/image.iso" spellcheck="false"></label>
+  <label class="chk"><input id="vmBoot" type="checkbox" checked> Boot from it once, on the next restart</label>
+  <p class="mut" style="margin:10px 0 0">The BMC downloads the image itself, so the address must be reachable from the BMC network. The server is not restarted now.</p>
+  <div class="dlg-actions">
+    <button type="button" id="vmEject" class="danger" style="margin-right:auto">Eject</button>
+    <button type="button" id="vmCancel">Close</button>
+    <button type="button" id="vmGo" class="primary">Insert</button>
+  </div>
 </dialog>
 <dialog id="confirm">
   <h3 id="cTitle"></h3>
@@ -104,6 +158,7 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;
 function render() {
   const tb = $('#rows');
   if (!servers.length) { tb.innerHTML = '<tr><td colspan="6" class="empty">No servers yet. Click "Add server".</td></tr>'; return; }
+  if (detailId) renderDetail();
   tb.innerHTML = servers.map(s => {
     const hw = s.loading && !s.model ? '<span class="mut">loading…</span>'
       : s.error ? `<span class="pill err" title="${esc(s.error)}">${esc(s.error)}</span>`
@@ -118,6 +173,7 @@ function render() {
         <button data-id="${s.id}" data-menu="power"${s.error ? ' disabled' : ''}>Power ▾</button>
         <button data-id="${s.id}" data-menu="boot"${s.error ? ' disabled' : ''}>Boot once ▾</button>
         <button data-id="${s.id}" data-act="console"${s.error ? ' disabled' : ''}>Console</button>
+        <button data-id="${s.id}" data-act="web"${s.error ? ' disabled' : ''} title="Open the iDRAC / iLO web page, logged in">Web UI</button>
         <button data-id="${s.id}" data-act="edit">Edit</button>
         <button data-id="${s.id}" data-act="del" class="danger">Delete</button>
       </div></td></tr>`;
@@ -176,11 +232,49 @@ function ask(title, msg, label = 'Confirm', danger = false) {
   });
 }
 
+// ---- virtual CD/DVD dialog (from the Boot once menu) ----
+let vmServer = null, vmState = null;
+function vmRender(busy) {
+  const m = vmState;
+  $('#vmState').innerHTML = !m ? '<span class="mut">Reading the current state…</span>'
+    : m.error ? `<span class="pill err">${esc(m.error)}</span>`
+    : m.inserted ? `${pill('Inserted')}<span class="mono">${esc(m.image || m.image_name || '')}</span>${m.boot_on_next_reset ? '<span class="mut">boots from it on the next restart</span>' : ''}`
+    : `${pill('Empty')}<span class="mut">no image inserted</span>`;
+  $('#vmEject').style.display = m && m.inserted ? '' : 'none';
+  $('#vmGo').textContent = busy || (m && m.inserted ? 'Replace' : 'Insert');
+  ['#vmGo', '#vmEject', '#vmUrl', '#vmBoot'].forEach(x => { $(x).disabled = !!busy; });
+}
+async function openVm(s) {
+  vmServer = s; vmState = null;
+  $('#vmFor').textContent = `${s.name} (${s.address})`;
+  if (!$('#vmUrl').value && mediaUrl) $('#vmUrl').value = mediaUrl;
+  vmRender(); $('#vmDlg').showModal(); $('#vmUrl').focus();
+  try { vmState = await api('GET', `/api/servers/${s.id}/vmedia`); } catch (e) { vmState = { error: e.message }; }
+  if (vmServer === s) vmRender();
+}
+async function vmDo(insert) {
+  const s = vmServer, url = $('#vmUrl').value.trim(), boot = $('#vmBoot').checked;
+  if (insert && !/^(https?|nfs|cifs):\/\/\S+$/i.test(url)) { toast('Enter an http(s), nfs or cifs address of the image', true); return; }
+  vmRender(insert ? 'Inserting…' : 'Ejecting…');
+  try {
+    vmState = insert ? await api('POST', `/api/servers/${s.id}/vmedia`, { url, boot_once: boot })
+                     : await api('DELETE', `/api/servers/${s.id}/vmedia`);
+    toast(`${s.name}: ${insert ? 'image inserted' + (boot ? ', boots from it on the next restart' : '') : 'media ejected'}`);
+    if (detailId === s.id) { detailMedia = vmState; renderDetail(); }
+    if (insert) $('#vmDlg').close();
+  } catch (err) { toast(`${s.name}: ${err.message}`, true); }
+  if ($('#vmDlg').open) vmRender();
+}
+$('#vmGo').onclick = () => vmDo(true);
+$('#vmEject').onclick = () => vmDo(false);
+$('#vmCancel').onclick = () => $('#vmDlg').close();
+$('#vmUrl').addEventListener('keydown', e => { if (e.key === 'Enter') vmDo(true); });
+
 // ---- dropdown menus ----
 const MENUS = {
   power: [['on', 'Power on'], ['shutdown', 'Graceful shutdown'], ['restart', 'Graceful restart'], '-',
           ['off', 'Force off', 1], ['reset', 'Force restart', 1], ['cycle', 'Power cycle', 1]],
-  boot: [['pxe', 'PXE'], ['bios', 'BIOS setup'], ['hdd', 'Hard disk'], ['cd', 'CD/DVD'], '-', ['none', 'Clear override']],
+  boot: [['pxe', 'PXE'], ['bios', 'BIOS setup'], ['hdd', 'Hard disk'], ['cd', 'CD/DVD'], ['vmedia', 'Virtual CD/DVD from a URL…'], '-', ['none', 'Clear override']],
 };
 const menu = $('#menu');
 function closeMenu() { menu.style.display = 'none'; }
@@ -202,6 +296,7 @@ menu.addEventListener('click', async e => {
   const b = e.target.closest('button[data-v]'); if (!b) return;
   closeMenu();
   const s = servers.find(x => x.id == b.dataset.id), kind = b.dataset.kind, v = b.dataset.v, label = b.textContent;
+  if (v === 'vmedia') return openVm(s);
   const what = kind === 'power' ? `Power action "${label}"` : `Boot once: "${label}"`;
   const risky = kind === 'power' && v !== 'on';
   if (!await ask(`${s.name}`, `${what} will be sent to ${s.address}. Continue?`, label, risky)) return;
@@ -212,22 +307,224 @@ menu.addEventListener('click', async e => {
   } catch (err) { toast(`${s.name}: ${err.message}`, true); }
 });
 
-$('#rows').addEventListener('click', async e => {
+async function onAction(e) {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.menu) { e.stopPropagation(); return menu.style.display === 'block' && menu.dataset.for === b.dataset.id + b.dataset.menu ? closeMenu() : (menu.dataset.for = b.dataset.id + b.dataset.menu, openMenu(b)); }
   const s = servers.find(x => x.id == b.dataset.id);
   if (b.dataset.act === 'edit') openDlg(s);
-  if (b.dataset.act === 'console') {
+  if (b.dataset.act === 'console' || b.dataset.act === 'web') {
     const w = window.open('', '_blank');
     b.disabled = true;
-    try { const r = await api('POST', `/api/servers/${s.id}/console`); w.location = r.url; }
+    try { const r = await api('POST', `/api/servers/${s.id}/console${b.dataset.act === 'web' ? '?web=true' : ''}`); w.location = r.url; }
     catch (err) { w.close(); toast(`${s.name}: ${err.message}`, true); }
     b.disabled = false;
   }
   if (b.dataset.act === 'del' && await ask(`Delete ${s.name}?`, 'The server is removed from the panel only. The server itself is not touched.', 'Delete', true)) {
     try { await api('DELETE', `/api/servers/${s.id}`); load(); } catch (err) { toast(err.message, true); }
   }
+  if (b.dataset.act === 'copy') {
+    copyText(b.dataset.v).then(() => { b.classList.add('done'); setTimeout(() => b.classList.remove('done'), 1200); toast(`Copied ${b.dataset.v}`); },
+                               err => toast(err.message, true));
+    return;
+  }
+  if (b.dataset.act === 'insert' || b.dataset.act === 'eject') {
+    const d = servers.find(x => x.id === detailId), id = detailId, ins = b.dataset.act === 'insert';
+    const url = mediaUrl.trim();
+    if (ins && !/^(https?|nfs|cifs):\/\/\S+$/i.test(url)) { toast('Enter an http(s), nfs or cifs address of the image', true); return; }
+    const msg = ins ? `${url} will be inserted as the virtual CD/DVD of ${d.name}${mediaBootOnce ? ', and the server will boot from it once on its next restart (the server is not restarted now)' : ''}.`
+                    : `The virtual CD/DVD of ${d.name} will be ejected.`;
+    if (!await ask(ins ? 'Insert virtual media' : 'Eject virtual media', msg, ins ? 'Insert' : 'Eject', !ins)) return;
+    mediaBusy = ins ? 'Inserting…' : 'Ejecting…'; renderDetail();
+    try {
+      detailMedia = ins ? await api('POST', `/api/servers/${id}/vmedia`, { url, boot_once: mediaBootOnce })
+                        : await api('DELETE', `/api/servers/${id}/vmedia`);
+      mediaErr = null; toast(`${d.name}: ${ins ? 'image inserted' : 'media ejected'}`);
+    } catch (err) { toast(`${d.name}: ${err.message}`, true); }
+    mediaBusy = ''; if (id === detailId) renderDetail();
+    return;
+  }
+  if (b.dataset.act === 'back') location.hash = '';
+  if (b.dataset.act === 'reload') { load(); openDetail(detailId); }
+  if (b.dataset.act === 'ipmi') {
+    const d = servers.find(x => x.id === detailId), on = b.dataset.on === '1';
+    const msg = on ? `IPMI over LAN will be enabled on the BMC of ${d.name} (${d.address}).`
+                   : `IPMI over LAN will be disabled on the BMC of ${d.name} (${d.address}). Tools that use IPMI (ipmitool, fencing agents, monitoring) will stop working for this server.`;
+    if (!await ask(`${on ? 'Enable' : 'Disable'} IPMI over LAN`, msg, on ? 'Enable' : 'Disable', !on)) return;
+    b.disabled = true;
+    try { detailIpmi = await api('PUT', `/api/servers/${d.id}/ipmi`, { enabled: on }); ipmiErr = null;
+          toast(`${d.name}: IPMI over LAN ${detailIpmi.enabled ? 'enabled' : 'disabled'}`); }
+    catch (err) { toast(`${d.name}: ${err.message}`, true); }
+    renderDetail();
+  }
+}
+$('#rows').addEventListener('click', onAction);
+$('#detail').addEventListener('click', onAction);
+
+// ---- server detail page (#server/<id>): inventory and IPMI over LAN ----
+const fmtGB = g => g == null ? '-' : g >= 1000 ? (g / 1024).toFixed(2) + ' TiB' : g + ' GiB';
+const pill = v => v ? `<span class="pill ${esc(v)}">${esc(v)}</span>` : '<span class="mut">-</span>';
+const cell = v => v == null || v === '' ? '<span class="mut">-</span>' : esc(v);
+const COPY_ICON = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="3.6" y="3.6" width="7.4" height="7.4" rx="1.2"/><path d="M8.4 2.2V1.8A.8.8 0 0 0 7.6 1H1.8A.8.8 0 0 0 1 1.8v5.8a.8.8 0 0 0 .8.8h.4"/></svg>';
+// the panel is plain http, where navigator.clipboard does not exist: fall back to a hidden textarea
+function copyText(t) {
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(t);
+  const ta = document.createElement('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove();
+  return ok ? Promise.resolve() : Promise.reject(new Error('copy failed'));
+}
+let detailId = null, detailInv = null, detailIpmi = null, detailErr = null, ipmiErr = null;
+let detailLoad = null, loadErr = null, loadTimer = null;
+let detailMedia = null, mediaErr = null, mediaUrl = '', mediaBootOnce = false, mediaBusy = '';
+
+function meter(label, v, hint) {
+  const pct = v == null ? null : Math.max(0, Math.min(100, +v));
+  const col = pct == null ? 'var(--bd)' : pct >= 85 ? 'var(--bad)' : pct >= 60 ? 'var(--warn)' : 'var(--ok)';
+  return `<div class="meter"><div class="ml"><span>${esc(label)}</span><b>${pct == null ? '-' : pct + '%'}</b></div>
+    <div class="bar"><i class="${pct ? '' : 'zero'}" style="width:${pct || 0}%;background:${pct == null ? 'transparent' : col}"></i></div>${hint ? `<div class="mut">${esc(hint)}</div>` : ''}</div>`;
+}
+function loadCard() {
+  return `<h3>Load <span class="mut" style="font-weight:400">· measured by the BMC from the hardware, refreshed every 15 s${detailLoad && detailLoad.at ? ' · updated ' + detailLoad.at : ''}${detailLoad && detailLoad.cpu === 0 && detailLoad.memory === 0 ? ' · the BMC reports the server as idle' : ''}</span></h3>${loadHtml()}`;
+}
+function mediaHtml() {
+  if (mediaErr && !detailMedia) return `<span class="pill err">${esc(mediaErr)}</span>`;
+  const m = detailMedia; if (!m) return '<div class="mut">Reading…</div>';
+  const state = m.inserted
+    ? `<div class="ipmi">${pill('Inserted')}<span class="mono">${esc(m.image || m.image_name || '')}</span>
+         ${m.boot_on_next_reset ? '<span class="mut">boots from it on the next restart</span>' : ''}
+         <button data-act="eject" class="danger"${mediaBusy ? ' disabled' : ''}>Eject</button></div>`
+    : `<div class="ipmi">${pill('Empty')}<span class="mut">no image inserted</span></div>`;
+  return `${state}
+    <div class="vm-form">
+      <input id="mediaUrl" type="url" placeholder="http://server/path/image.iso" value="${esc(mediaUrl)}" spellcheck="false"${mediaBusy ? ' disabled' : ''}>
+      <label class="chk"><input id="mediaBoot" type="checkbox"${mediaBootOnce ? ' checked' : ''}${mediaBusy ? ' disabled' : ''}> Boot from it once, on the next restart</label>
+      <button data-act="insert" class="primary"${mediaBusy ? ' disabled' : ''}>${mediaBusy ? esc(mediaBusy) : (m.inserted ? 'Replace' : 'Insert')}</button>
+    </div>
+    <div class="mut">The BMC downloads the image itself (http, https, nfs or cifs), so the address must be reachable from the BMC network.</div>`;
+}
+function loadHtml() {
+  if (loadErr) return `<span class="pill err">${esc(loadErr)}</span>`;
+  const l = detailLoad; if (!l) return '<div class="mut">Reading…</div>';
+  const p = l.power || {};
+  return `<div class="meters">
+      ${meter('CPU', l.cpu, l.cpu_power_w && l.cpu_power_w.length ? 'CPU package power ' + l.cpu_power_w.join(' / ') + ' W' : '')}
+      ${meter('Memory bus', l.memory, 'bandwidth use, not RAM allocated')}
+      ${meter('I/O', l.io, '')}
+      ${l.system != null ? meter('System', l.system, 'overall') : ''}
+      <div class="meter"><div class="ml"><span>Power</span><b>${p.now != null ? esc(p.now) + ' W' : '-'}</b></div>
+        <div class="mut">${p.avg != null ? `avg ${esc(p.avg)} · min ${esc(p.min)} · max ${esc(p.max)} W${p.interval_min ? ` (last ${esc(p.interval_min)} min)` : ''}` : ''}</div></div>
+    </div>`;
+}
+async function pollLoad(id) {
+  try { detailLoad = await api('GET', `/api/servers/${id}/load`); detailLoad.at = new Date().toLocaleTimeString(); loadErr = null; }
+  catch (e) { if (!detailLoad) loadErr = e.message; }
+  if (id === detailId) {
+    const c = $('#loadCard'); if (c) c.innerHTML = loadCard(); else renderDetail();
+    clearTimeout(loadTimer); loadTimer = setTimeout(() => pollLoad(id), 15000);
+  }
+}
+
+function route() {
+  const m = location.hash.match(/^#server\/(\d+)$/);
+  document.body.classList.toggle('detail', !!m);
+  if (!m) { detailId = null; clearTimeout(loadTimer); document.title = 'BMC Console'; return; }
+  openDetail(+m[1]);
+}
+addEventListener('hashchange', route);
+
+async function openDetail(id) {
+  detailId = id; detailInv = detailIpmi = detailErr = ipmiErr = null;
+  detailLoad = loadErr = null; clearTimeout(loadTimer); pollLoad(id);
+  detailMedia = mediaErr = null; mediaBusy = '';
+  api('GET', `/api/servers/${id}/vmedia`).then(r => { detailMedia = r; }, e => { mediaErr = e.message; }).then(() => id === detailId && renderDetail());
+  renderDetail();
+  const s = servers.find(x => x.id === id);
+  if (s) document.title = s.name + ' · BMC Console';
+  api('GET', `/api/servers/${id}/ipmi`).then(r => { detailIpmi = r; }, e => { ipmiErr = e.message; }).then(() => id === detailId && renderDetail());
+  api('GET', `/api/servers/${id}/inventory`).then(r => { detailInv = r; }, e => { detailErr = e.message; }).then(() => id === detailId && renderDetail());
+}
+
+function renderDetail() {
+  const s = servers.find(x => x.id === detailId) || { id: detailId, name: 'Server ' + detailId };
+  if (s.address) document.title = s.name + ' · BMC Console';
+  const hw = s.model ? `${esc(s.brand)} ${esc(s.model)} · S/N ${esc(s.serial)} · ${esc(s.cpu)} · ${esc(s.memory_gib)} GiB · BIOS ${esc(s.bios)}` : '';
+  const loading = '<div class="mut">Reading from the BMC… (10–20 s)</div>';
+  const inv = detailInv;
+
+  let ipmi = '<span class="mut">reading…</span>';
+  if (ipmiErr) ipmi = `<span class="pill err">${esc(ipmiErr)}</span>`;
+  else if (detailIpmi) ipmi = `${pill(detailIpmi.enabled ? 'Enabled' : 'Disabled')}
+      ${detailIpmi.port ? `<span class="mut">UDP port ${esc(detailIpmi.port)}</span>` : ''}
+      <button data-act="ipmi" data-on="${detailIpmi.enabled ? 0 : 1}" class="${detailIpmi.enabled ? 'danger' : ''}">${detailIpmi.enabled ? 'Disable' : 'Enable'}</button>`;
+
+  let storage = loading, network = loading, pcie = loading;
+  if (detailErr) storage = network = pcie = `<span class="pill err">${esc(detailErr)}</span>`;
+  if (inv) {
+    storage = !inv.storage.length ? '<div class="mut">No storage controller with disks found.</div>' : inv.storage.map(c => `
+      <div class="sub">
+        <div class="subh"><b>${esc(c.name)}</b>${pill(c.health)}
+          <span class="mut">${[c.location, c.mode && 'mode ' + c.mode, c.firmware && 'firmware ' + c.firmware, c.cache_mb && 'cache ' + c.cache_mb + ' MB'].filter(Boolean).map(esc).join(' · ')}</span></div>
+        <h4>Arrays / virtual disks (${c.volumes.length})</h4>
+        ${c.volumes.length ? `<table><thead><tr><th>Name</th><th>RAID</th><th>Size</th><th>Health</th><th>Disks</th></tr></thead><tbody>
+          ${c.volumes.map(v => `<tr><td>${cell(v.name)}</td><td>${cell(v.raid)}</td><td>${fmtGB(v.capacity_gb)}</td><td>${pill(v.health)}</td><td>${cell(v.drives.join(', '))}</td></tr>`).join('')}
+        </tbody></table>` : '<div class="mut">None</div>'}
+        <h4>Physical disks (${c.drives.length})</h4>
+        <table><thead><tr><th>Disk</th><th>Model</th><th>Serial</th><th>Type</th><th>Size</th><th>Role</th><th>Life left</th><th>Health</th></tr></thead><tbody>
+          ${c.drives.map(d => `<tr><td>${cell(d.name)}</td><td>${cell([d.manufacturer, d.model].filter(Boolean).join(' '))}</td><td class="mono">${cell(d.serial)}</td>
+            <td>${cell([d.media, d.protocol, d.speed_gbs && d.speed_gbs + ' Gb/s'].filter(Boolean).join(' · '))}</td><td>${fmtGB(d.capacity_gb)}</td>
+            <td>${cell(d.role)}</td><td>${d.life_left == null ? cell(null) : esc(d.life_left) + '%'}${d.power_on_hours ? `<div class="mut">${esc(d.power_on_hours)} h on</div>` : ''}</td>
+            <td>${pill(d.failure_predicted ? 'Warning' : d.health)}${d.temp_c ? ` <span class="mut">${esc(d.temp_c)}°C</span>` : ''}</td></tr>`).join('')}
+        </tbody></table>
+      </div>`).join('');
+    network = !inv.network.length ? '<div class="mut">No network adapter found.</div>' : inv.network.map(a => `
+      <div class="sub">
+        <div class="subh"><b>${esc(a.name)}</b>${pill(a.health)}
+          <span class="mut">${[a.location, a.manufacturer, a.firmware && 'firmware ' + a.firmware, a.part_number && 'P/N ' + a.part_number, a.serial && a.serial !== 'N/A' && 'S/N ' + a.serial].filter(Boolean).map(esc).join(' · ')}</span></div>
+        <table><thead><tr><th>Port</th><th>Type</th><th>MAC / WWPN</th><th>Link</th><th>Speed</th></tr></thead><tbody>
+          ${a.ports.map(p => `<tr><td>${cell(p.port)}</td><td>${cell(p.type)}</td><td class="mono">${p.mac ? `${esc(p.mac)} <button class="copy" data-act="copy" data-v="${esc(p.mac)}" title="Copy">${COPY_ICON}</button>` : cell(null)}</td><td>${pill(p.link)}</td>
+            <td>${p.speed_mbps ? (p.speed_mbps >= 1000 ? p.speed_mbps / 1000 + ' Gb/s' : p.speed_mbps + ' Mb/s') : cell(null)}</td></tr>`).join('') || '<tr><td colspan="5" class="mut">No ports reported</td></tr>'}
+        </tbody></table>
+      </div>`).join('');
+    pcie = !inv.pcie.length ? '<div class="mut">No PCIe device reported.</div>' : `
+      <table><thead><tr><th>Slot</th><th>Device</th><th>Type</th><th>Link</th><th>Firmware</th><th>Health</th></tr></thead><tbody>
+        ${inv.pcie.map(d => `<tr><td>${cell(d.slot)}</td><td>${esc(d.name)}${d.model && d.model !== d.name ? `<div class="mut">${esc(d.model)}</div>` : ''}${d.manufacturer ? `<div class="mut">${esc(d.manufacturer)}</div>` : ''}</td>
+          <td>${cell(d.type)}</td><td>${cell(d.link)}</td><td>${cell(d.firmware)}</td><td>${pill(d.health)}</td></tr>`).join('')}
+      </tbody></table>`;
+  }
+  const f = document.activeElement && document.activeElement.id === 'mediaUrl' ? [$('#mediaUrl').selectionStart, $('#mediaUrl').selectionEnd] : null;
+  $('#detail').innerHTML = `
+    <div class="dhead">
+      <button data-act="back">&larr; All servers</button>
+      <h2>${esc(s.name)}</h2>${pill(s.power)}${pill(s.health)}
+      <span class="sp"></span>
+      <button data-id="${s.id}" data-menu="power"${s.error ? ' disabled' : ''}>Power ▾</button>
+      <button data-id="${s.id}" data-menu="boot"${s.error ? ' disabled' : ''}>Boot once ▾</button>
+      <button data-id="${s.id}" data-act="console"${s.error ? ' disabled' : ''}>Console</button>
+      <button data-id="${s.id}" data-act="web"${s.error ? ' disabled' : ''} title="Open the iDRAC / iLO web page, logged in">Web UI</button>
+      <button data-act="reload">Reload</button>
+    </div>
+    <div class="sum">${esc(s.address || '')}${s.port ? ':' + esc(s.port) : ''}${hw ? ' · ' + hw : ''}${s.notes ? ' · ' + esc(s.notes) : ''}</div>
+    ${inv && inv.errors.length ? `<div class="card"><span class="pill err">${esc(inv.errors.join(' · '))}</span></div>` : ''}
+    <div class="card" id="loadCard">${loadCard()}</div>
+    <div class="card"><h3>IPMI over LAN</h3><div class="ipmi">${ipmi}</div></div>
+    <div class="card"><h3>Virtual media (CD/DVD from a URL)</h3>${mediaHtml()}</div>
+    <div class="card"><h3>Storage</h3>${storage}</div>
+    <div class="card"><h3>Network adapters</h3>${network}</div>
+    <div class="card"><h3>PCIe devices</h3>${pcie}</div>`;
+  if (f && $('#mediaUrl') && !$('#mediaUrl').disabled) { $('#mediaUrl').focus(); $('#mediaUrl').setSelectionRange(f[0], f[1]); }
+}
+document.addEventListener('input', e => {
+  if (e.target.id === 'mediaUrl') mediaUrl = e.target.value;
+  if (e.target.id === 'mediaBoot') mediaBootOnce = e.target.checked;
 });
+document.addEventListener('change', e => { if (e.target.id === 'mediaBoot') mediaBootOnce = e.target.checked; });
+
+$('#rows').addEventListener('click', e => {
+  if (e.target.closest('button')) return;
+  const tr = e.target.closest('tr'); if (!tr) return;
+  const id = tr.querySelector('[data-id]')?.dataset.id;
+  if (id) location.hash = 'server/' + id;
+});
+route();
 load();
 </script>
 </body>

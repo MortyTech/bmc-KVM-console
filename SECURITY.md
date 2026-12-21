@@ -15,5 +15,11 @@ bmc-KVM-console is meant for a **trusted management network**. Read this before 
   `CONSOLE_TLS_CERT` / `CONSOLE_TLS_KEY` to avoid browser warnings.
 - **Opening a Dell console ends other console sessions** on that iDRAC (stale ones block new viewers).
 - A console gives full keyboard and mouse control of the server, like standing at its screen.
+- **The Web UI button opens the BMC's own web page logged in** with the stored account, so whoever can reach
+  the panel gets everything that account can do on the BMC (users, firmware, settings).
+- **IPMI over LAN** can be turned on and off from the server page. Turning it off breaks tools that use IPMI
+  (ipmitool, fencing agents, monitoring) for that server.
+- **Virtual media** makes the BMC download an image from the address you give and can make the server boot
+  from it on its next restart.
 
 Please report vulnerabilities privately to the maintainers instead of opening a public issue.

@@ -46,4 +46,21 @@ def cert_names(bind_host: str):
     names = [n for n in os.environ.get("CONSOLE_CERT_NAMES", "").split(",") if n]
     if bind_host not in ("0.0.0.0", "::"):
         names.append(bind_host)
+    else:
+        names += local_ipv4()   # listening on every address: put all of this host's addresses in the cert
     return names or ["localhost"]
+
+
+def local_ipv4():
+    """IPv4 addresses of this host (the container runs with the host network), from /proc/net/fib_trie."""
+    out, last = set(), None
+    try:
+        for line in open("/proc/net/fib_trie"):
+            line = line.strip()
+            if line.startswith("|-- "):
+                last = line[4:]
+            elif line.startswith("/32 host LOCAL") and last and not last.startswith("127."):
+                out.add(last)
+    except OSError:
+        pass
+    return sorted(out)

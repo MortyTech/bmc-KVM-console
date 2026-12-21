@@ -8,11 +8,13 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 import asyncio
+import httpx
 import sqlite3
 
 from . import db
 from .crypto import encrypt, decrypt
 from .redfish import Redfish, RedfishError
+from .inventory import inventory
 from .proxy import Manager, BmcSession, LoginError
 
 db.init()
@@ -144,13 +146,94 @@ def power(sid: int, p: PowerIn):
     return _do(sid, lambda rf: rf.power(p.action))
 
 
+class IpmiIn(BaseModel):
+    enabled: bool
+
+
+@app.get("/api/servers/{sid}/inventory")
+def server_inventory(sid: int):
+    rf = _client(_row(sid))
+    rf.c.timeout = httpx.Timeout(25.0, connect=3.0)   # some BMC pages (drives, PCIe) answer slowly
+    try:
+        return inventory(rf)
+    except RedfishError as e:
+        raise HTTPException(502, str(e))
+    finally:
+        rf.close()
+
+
+@app.get("/api/servers/{sid}/load")
+def server_load(sid: int):
+    rf = _client(_row(sid))
+    try:
+        return rf.load()
+    except RedfishError as e:
+        raise HTTPException(502, str(e))
+    finally:
+        rf.close()
+
+
+class MediaIn(BaseModel):
+    url: str = Field(min_length=8, max_length=1024, pattern=r"^(https?|nfs|cifs)://")
+    boot_once: bool = False
+
+
+def _with_client(sid, fn, timeout=30.0):
+    rf = _client(_row(sid))
+    rf.c.timeout = httpx.Timeout(timeout, connect=3.0)   # inserting media waits for the BMC to reach the URL
+    try:
+        return fn(rf)
+    except RedfishError as e:
+        raise HTTPException(502, str(e))
+    finally:
+        rf.close()
+
+
+@app.get("/api/servers/{sid}/vmedia")
+def get_vmedia(sid: int):
+    return _with_client(sid, lambda rf: rf.vmedia())
+
+
+@app.post("/api/servers/{sid}/vmedia")
+def insert_vmedia(sid: int, m: MediaIn):
+    return _with_client(sid, lambda rf: (rf.insert_media(m.url.strip(), m.boot_once), rf.vmedia())[1], timeout=90.0)
+
+
+@app.delete("/api/servers/{sid}/vmedia")
+def eject_vmedia(sid: int):
+    return _with_client(sid, lambda rf: (rf.eject_media(), rf.vmedia())[1])
+
+
+@app.get("/api/servers/{sid}/ipmi")
+def get_ipmi(sid: int):
+    rf = _client(_row(sid))
+    try:
+        return rf.ipmi()
+    except RedfishError as e:
+        raise HTTPException(502, str(e))
+    finally:
+        rf.close()
+
+
+@app.put("/api/servers/{sid}/ipmi")
+def put_ipmi(sid: int, b: IpmiIn):
+    rf = _client(_row(sid))
+    try:
+        rf.set_ipmi(b.enabled)
+        return rf.ipmi()
+    except RedfishError as e:
+        raise HTTPException(502, str(e))
+    finally:
+        rf.close()
+
+
 @app.post("/api/servers/{sid}/boot")
 def boot(sid: int, b: BootIn):
     return _do(sid, lambda rf: rf.boot_once(b.target))
 
 
 @app.post("/api/servers/{sid}/console")
-async def open_console(sid: int, request: Request):
+async def open_console(sid: int, request: Request, web: bool = False):
     r = _row(sid)
     rf = _client(r)
     try:
@@ -169,6 +252,8 @@ async def open_console(sid: int, request: Request):
         raise HTTPException(502, str(e))
     host = os.environ.get("CONSOLE_PUBLIC_HOST") or request.url.hostname
     from urllib.parse import quote
+    if web:   # the BMC's own web UI, logged in through the same proxy
+        return {"url": f"https://{host}:{p.port}/__bmc_web"}
     q = f"?name={quote(r['name'])}" if sess.entry == "/__viewer" else ""
     return {"url": f"https://{host}:{p.port}{sess.entry}{q}"}
 
@@ -180,7 +265,7 @@ async def close_console(sid: int):
 
 @app.get("/")
 def index():
-    return FileResponse(STATIC / "index.html")
+    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})   # always the deployed page
 
 
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
