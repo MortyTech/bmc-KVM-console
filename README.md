@@ -63,24 +63,61 @@ Virtual CD/DVD from a URL (Boot once menu)
 
 ## Quick start
 
+The image is published at `ghcr.io/mortytech/bmc-kvm-console` (`linux/amd64` and `linux/arm64`).
+It needs **host networking** (Linux), because the panel must reach your BMC network and opens one HTTPS port per
+open console (`26200-26299` by default). The host running it needs a route to the BMCs.
+
+Replace `10.0.0.5` below with the address of the host as your browser reaches it.
+Leave out the `-e` lines to keep everything on `127.0.0.1` (only reachable from the host itself).
+
+### docker run
+
 ```bash
-git clone <this repository> bmc-KVM-console && cd bmc-KVM-console
-docker compose up -d --build
+docker run -d --name bmc-kvm-console \
+  --network host --restart unless-stopped \
+  -e PANEL_HOST=10.0.0.5 \
+  -e CONSOLE_BIND=10.0.0.5 \
+  -e CONSOLE_PUBLIC_HOST=10.0.0.5 \
+  -v bmc-kvm-data:/data \
+  ghcr.io/mortytech/bmc-kvm-console:latest
 ```
 
-Open <http://127.0.0.1:8095>, click **Add server** and enter the BMC address, user and password.
+Open <http://10.0.0.5:8095>, click **Add server** and enter the BMC address, user and password.
 
-By default everything listens on `127.0.0.1`. To use it from other machines, edit `docker-compose.yml`:
+Update: `docker pull ghcr.io/mortytech/bmc-kvm-console:latest`, then remove the container and run the same command
+again (the data stays in the `bmc-kvm-data` volume).
+
+### docker compose
 
 ```yaml
-environment:
-  PANEL_HOST: 10.0.0.5            # address the panel listens on
-  CONSOLE_BIND: 10.0.0.5          # address of the console listeners
-  CONSOLE_PUBLIC_HOST: 10.0.0.5   # name or IP your browser uses (also goes into the certificate)
+services:
+  bmc-kvm-console:
+    image: ghcr.io/mortytech/bmc-kvm-console:latest
+    container_name: bmc-kvm-console
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      PANEL_HOST: 10.0.0.5          # address the panel listens on
+      CONSOLE_BIND: 10.0.0.5        # address of the console listeners
+      CONSOLE_PUBLIC_HOST: 10.0.0.5 # name or IP your browser uses (also goes into the certificate)
+    volumes:
+      - ./data:/data
 ```
 
-The container uses host networking because it must reach your BMC network and open one HTTPS port per open
-console. The host running it needs a route to the BMCs.
+```bash
+docker compose up -d          # start
+docker compose pull && docker compose up -d   # update
+```
+
+The [docker-compose.yml](docker-compose.yml) in this repository is the same, with every setting listed.
+
+### Build from source
+
+```bash
+git clone https://github.com/MortyTech/bmc-KVM-console.git && cd bmc-KVM-console
+# set PANEL_HOST / CONSOLE_BIND / CONSOLE_PUBLIC_HOST in docker-compose.yml, then:
+docker compose up -d --build
+```
 
 ## Settings
 
