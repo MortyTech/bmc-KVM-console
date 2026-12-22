@@ -18,6 +18,8 @@ export interface Server extends ServerRecord {
   health?: string;
   error?: string | null;
   loading?: boolean;
+  /** Why the server is not OK; read only for servers that are not */
+  problems?: Problem[];
 }
 
 export interface ServerInput {
@@ -123,6 +125,35 @@ export interface Inventory {
   errors: string[];
 }
 
+export interface Problem {
+  component: string | null;
+  severity: string;
+  message: string | null;
+  time: string | null;
+  action: string | null;
+  count: number;
+  first: string | null;
+}
+
+export interface LogEntry {
+  id: string;
+  time: string | null;
+  severity: string;
+  message: string;
+  category: string | null;
+  action: string | null;
+  repaired: boolean | null;
+}
+
+export interface Health {
+  health: string;
+  log_only: boolean;
+  parts: { name: string; health: string; detail: string | null }[];
+  problems: Problem[];
+  events: LogEntry[];
+  errors: string[];
+}
+
 async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
   const r = await fetch(url, {
     method,
@@ -154,6 +185,8 @@ export const api = {
   console: (id: number, web: boolean) => call<{ url: string }>('POST', at(id, `/console${web ? '?web=true' : ''}`)),
   load: (id: number) => call<Load>('GET', at(id, '/load')),
   inventory: (id: number) => call<Inventory>('GET', at(id, '/inventory')),
+  health: (id: number) => call<Health>('GET', at(id, '/health')),
+  clearLog: (id: number) => call<void>('DELETE', at(id, '/log')),
   ipmi: (id: number) => call<Ipmi>('GET', at(id, '/ipmi')),
   setIpmi: (id: number, enabled: boolean) => call<Ipmi>('PUT', at(id, '/ipmi'), { enabled }),
   media: (id: number) => call<Media>('GET', at(id, '/vmedia')),

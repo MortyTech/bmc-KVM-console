@@ -14,6 +14,7 @@ import sqlite3
 from . import db
 from .crypto import encrypt, decrypt
 from .redfish import Redfish, RedfishError
+from .health import health, clear_log
 from .inventory import inventory
 from .proxy import Manager, BmcSession, LoginError
 
@@ -202,6 +203,16 @@ def insert_vmedia(sid: int, m: MediaIn):
 @app.delete("/api/servers/{sid}/vmedia")
 def eject_vmedia(sid: int):
     return _with_client(sid, lambda rf: (rf.eject_media(), rf.vmedia())[1])
+
+
+@app.get("/api/servers/{sid}/health")
+def get_health(sid: int):
+    return _with_client(sid, health)
+
+
+@app.delete("/api/servers/{sid}/log", status_code=204)
+def delete_log(sid: int):
+    _with_client(sid, clear_log)
 
 
 @app.get("/api/servers/{sid}/ipmi")

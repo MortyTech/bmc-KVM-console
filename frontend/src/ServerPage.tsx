@@ -19,6 +19,7 @@ import {
 import { api, errorText, type Inventory, type Ipmi, type Load, type Server } from './api';
 import { ErrorText, Muted, StateBadge, joined, orDash } from './common';
 import { useFeedback } from './feedback';
+import { HealthTab } from './Health';
 import { Network, Pcie, Storage } from './Inventory';
 import { ServerActions, type ServerHandlers } from './ServerActions';
 import { VirtualMedia } from './VirtualMedia';
@@ -224,11 +225,13 @@ function IpmiSection({ server }: { server: Server }) {
 /** Remounted (by key) for every server and on Refresh, so everything is read again from the BMC. */
 export function ServerPage({
   server,
+  tab,
   mediaVersion,
   ...handlers
-}: { server: Server; mediaVersion: number } & ServerHandlers) {
+}: { server: Server; tab: string; mediaVersion: number } & ServerHandlers) {
   const styles = useStyles();
-  const [tab, setTab] = useState(() => sessionStorage.getItem('tab') ?? 'overview');
+  const [healthSeen, setHealthSeen] = useState(false); // the log is read when its tab is first opened
+  if (tab === 'health' && !healthSeen) setHealthSeen(true);
   const [inventory, setInventory] = useState<Inventory | null>(null);
   const [error, setError] = useState('');
 
@@ -254,6 +257,7 @@ export function ServerPage({
   ];
   const tabs: [string, string, number | undefined][] = [
     ['overview', 'Overview', undefined],
+    ['health', 'Health', server.problems?.length],
     ['storage', 'Storage', inventory?.storage.reduce((n, c) => n + c.drives.length, 0)],
     ['network', 'Network', inventory?.network.length],
     ['pcie', 'PCIe devices', inventory?.pcie.length],
@@ -284,16 +288,13 @@ export function ServerPage({
       <TabList
         className={styles.tabs}
         selectedValue={tab}
-        onTabSelect={(_, d) => {
-          setTab(d.value as string);
-          sessionStorage.setItem('tab', d.value as string);
-        }}
+        onTabSelect={(_, d) => location.replace(`#server/${server.id}/${d.value}`)}
       >
         {tabs.map(([value, label, n]) => (
           <Tab key={value} value={value}>
             <span className={styles.tabLabel}>
               {label}
-              {n !== undefined && <CounterBadge count={n} showZero appearance="filled" color="informative" size="small" />}
+              {n !== undefined && <CounterBadge count={n} showZero appearance="filled" color={value === 'health' ? 'danger' : 'informative'} size="small" />}
             </span>
           </Tab>
         ))}
@@ -318,7 +319,12 @@ export function ServerPage({
           <VirtualMedia key={mediaVersion} server={server} />
         </Section>
       </div>
-      {tab !== 'overview' &&
+      {healthSeen && (
+        <div style={tab === 'health' ? undefined : { display: 'none' }}>
+          <HealthTab server={server} onChanged={handlers.onChanged} />
+        </div>
+      )}
+      {['storage', 'network', 'pcie'].includes(tab) &&
         (error ? (
           <ErrorText>{error}</ErrorText>
         ) : !inventory ? (

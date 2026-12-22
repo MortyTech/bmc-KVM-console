@@ -83,7 +83,14 @@ export function App({ dark, onToggleTheme }: { dark: boolean; onToggleTheme: () 
       await Promise.all(
         list.map((s) =>
           api.status(s.id).then(
-            (r) => patch(s.id, r),
+            async (r) => {
+              const unhealthy = !r.error && !!r.health && r.health !== 'OK';
+              patch(s.id, unhealthy ? r : { ...r, problems: undefined });
+              if (!unhealthy) return;
+              // the reason is an extra: without it the badge alone is still right, and the Health tab shows the error
+              const h = await api.health(s.id).catch(() => null);
+              if (h) patch(s.id, { problems: h.problems });
+            },
             (e) => patch(s.id, { error: errorText(e) }),
           ),
         ),
@@ -99,7 +106,7 @@ export function App({ dark, onToggleTheme }: { dark: boolean; onToggleTheme: () 
     load();
   }, [load]);
 
-  const match = useHash().match(/^#server\/(\d+)$/);
+  const match = useHash().match(/^#server\/(\d+)(?:\/(\w+))?$/);
   const id = match ? Number(match[1]) : null;
   const current = servers?.find((s) => s.id === id);
 
@@ -165,7 +172,7 @@ export function App({ dark, onToggleTheme }: { dark: boolean; onToggleTheme: () 
         {id === null ? (
           <ServerList servers={servers} {...handlers} />
         ) : current ? (
-          <ServerPage key={`${id}-${generation}`} server={current} mediaVersion={mediaVersion} {...handlers} />
+          <ServerPage key={`${id}-${generation}`} server={current} tab={match?.[2] ?? 'overview'} mediaVersion={mediaVersion} {...handlers} />
         ) : servers ? (
           <Muted>
             This server is not in the panel. <Link href="#">All servers</Link>

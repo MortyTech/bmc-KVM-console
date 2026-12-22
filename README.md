@@ -18,6 +18,8 @@ without Java, vendor login pages or per-brand tools.
     (model, serial, type, size, role, life left, health)
   - **Network adapters**: every port with its MAC (or WWPN for Fibre Channel), link state and a copy button
   - **PCIe devices**: slot, device, link width, firmware, health
+  - **Health**: why a server is Critical or Warning. Active problems with the part they belong to, the state of
+    every part, and the BMC's hardware event log (filter, CSV download, clear)
   - **IPMI over LAN**: see whether it is enabled and turn it on or off
   - **Virtual media**: insert, replace or eject the virtual CD/DVD
 - **Browser console (KVM)**: the graphical console of each server in your browser, with the same toolbar for
@@ -177,6 +179,7 @@ For live reload of the UI, run `npm run dev` in `frontend/` next to it and open 
 
 - `app/redfish.py`: Redfish client (status, power, boot-once, load, IPMI over LAN, virtual media)
 - `app/inventory.py`: storage, network adapter and PCIe inventory (standard Redfish and the iLO OEM resources)
+- `app/health.py`: part states, active problems and the hardware event log (tests: `python -m unittest discover tests`)
 - `app/proxy.py`: per-server console proxy and the BMC logins
 - `frontend/`: the web UI (React, TypeScript, Fluent UI v9, built with Vite)
 - `app/static/`: the two console viewers (`dell-viewer.html`, `ilo-viewer.html`), with the shared

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Badge, Text, makeStyles, tokens, type BadgeProps } from '@fluentui/react-components';
+import type { Problem } from './api';
 
 const COLORS: Record<string, BadgeProps['color']> = {
   On: 'success',
@@ -41,6 +42,10 @@ export function ErrorText({ children }: { children: ReactNode }) {
 export const orDash = (v: ReactNode) => (v === null || v === undefined || v === '' ? <Muted>-</Muted> : v);
 
 export const joined = (parts: (string | number | false | null | undefined)[]) => parts.filter(Boolean).join(' · ');
+
+/** One line for the server list: part, what happened, when. */
+export const problemText = (p: Problem) =>
+  `${[p.component, p.message].filter(Boolean).join(': ') || p.severity}${p.time ? ` (${p.time.slice(0, 10)})` : ''}`;
 
 export const size = (gb?: number | null) =>
   gb == null ? '-' : gb >= 1000 ? `${(gb / 1024).toFixed(2)} TiB` : `${gb} GiB`;
