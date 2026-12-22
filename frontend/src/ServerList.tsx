@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  Badge,
   Input,
   Link,
   Skeleton,
@@ -13,9 +14,10 @@ import {
   Text,
   Tooltip,
   makeStyles,
+  mergeClasses,
   tokens,
 } from '@fluentui/react-components';
-import { SearchRegular } from '@fluentui/react-icons';
+import { ChevronRightRegular, SearchRegular, WarningFilled } from '@fluentui/react-icons';
 import type { Server } from './api';
 import { ErrorText, Muted, StateBadge, joined, problemText } from './common';
 import { ServerActions, type ServerHandlers } from './ServerActions';
@@ -39,6 +41,16 @@ const useStyles = makeStyles({
   row: { cursor: 'pointer' },
   cell: { paddingTop: tokens.spacingVerticalM, paddingBottom: tokens.spacingVerticalM },
   actions: { width: '1%', cursor: 'default' },
+  // a badge that opens something: icon, arrow, and a solid fill on hover, unlike the plain state badges
+  badgeLink: { borderRadius: tokens.borderRadiusCircular, ':hover': { textDecorationLine: 'none' } },
+  badge: { cursor: 'pointer', whiteSpace: 'nowrap', transitionProperty: 'background-color, color', transitionDuration: '100ms' },
+  chevron: { marginLeft: '2px', fontSize: '12px' },
+  critical: {
+    ':hover': { backgroundColor: tokens.colorStatusDangerBackground3, color: tokens.colorNeutralForegroundOnBrand },
+  },
+  warning: {
+    ':hover': { backgroundColor: tokens.colorStatusWarningBackground3, color: tokens.colorNeutralForeground1Static },
+  },
   empty: { padding: '48px', textAlign: 'center' },
 });
 
@@ -126,11 +138,20 @@ export function ServerList({ servers, ...handlers }: { servers: Server[] | null 
                       relationship="description"
                     >
                       <Link
+                        className={styles.badgeLink}
                         href={`#server/${s.id}/health`}
                         aria-label={`${s.health}: health of ${s.name}`}
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <StateBadge value={s.health} />
+                        <Badge
+                          className={mergeClasses(styles.badge, s.health === 'Critical' ? styles.critical : styles.warning)}
+                          appearance="tint"
+                          color={s.health === 'Critical' ? 'danger' : 'warning'}
+                          icon={<WarningFilled />}
+                        >
+                          {s.health}
+                          <ChevronRightRegular className={styles.chevron} />
+                        </Badge>
                       </Link>
                     </Tooltip>
                   ) : (
