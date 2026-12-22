@@ -11,6 +11,7 @@ import {
   TableHeaderCell,
   TableRow,
   Text,
+  Tooltip,
   makeStyles,
   tokens,
 } from '@fluentui/react-components';
@@ -38,16 +39,6 @@ const useStyles = makeStyles({
   row: { cursor: 'pointer' },
   cell: { paddingTop: tokens.spacingVerticalM, paddingBottom: tokens.spacingVerticalM },
   actions: { width: '1%', cursor: 'default' },
-  reason: {
-    display: '-webkit-box',
-    WebkitBoxOrient: 'vertical',
-    WebkitLineClamp: '3',
-    overflow: 'hidden',
-    maxWidth: '260px',
-    minWidth: '200px',
-    fontSize: tokens.fontSizeBase200,
-    lineHeight: tokens.lineHeightBase200,
-  },
   empty: { padding: '48px', textAlign: 'center' },
 });
 
@@ -125,17 +116,25 @@ export function ServerList({ servers, ...handlers }: { servers: Server[] | null 
                   <StateBadge value={s.power} />
                 </TableCell>
                 <TableCell>
-                  <StateBadge value={s.health} />
-                  {!!s.problems?.length && (
-                    <Link
-                      href={`#server/${s.id}/health`}
-                      className={styles.reason}
-                      title={s.problems.map(problemText).join('\n')}
-                      onClick={(e) => e.stopPropagation()}
+                  {s.health && s.health !== 'OK' ? (
+                    <Tooltip
+                      content={
+                        <span style={{ whiteSpace: 'pre-line' }}>
+                          {s.problems?.map(problemText).join('\n') || 'Show the reason'}
+                        </span>
+                      }
+                      relationship="description"
                     >
-                      {problemText(s.problems[0])}
-                      {s.problems.length > 1 && ` (+${s.problems.length - 1} more)`}
-                    </Link>
+                      <Link
+                        href={`#server/${s.id}/health`}
+                        aria-label={`${s.health}: health of ${s.name}`}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <StateBadge value={s.health} />
+                      </Link>
+                    </Tooltip>
+                  ) : (
+                    <StateBadge value={s.health} />
                   )}
                 </TableCell>
                 {/* Menus render in a portal, but React events still bubble here: keep them from opening the row */}
