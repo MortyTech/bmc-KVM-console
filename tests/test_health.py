@@ -1,7 +1,7 @@
 import unittest
 
 from app.health import clear_log, health
-from app.redfish import RedfishError
+from app.redfish import Redfish, RedfishError
 
 SYS = "/redfish/v1/Systems/1"
 MGR = "/redfish/v1/Managers/1"
@@ -11,7 +11,10 @@ class FakeBmc:
     def __init__(self, pages):
         self.pages, self.posts = pages, []
 
+    is_ilo4 = staticmethod(Redfish.is_ilo4)
+
     def login(self): pass
+    def ilo_json(self, path): return self.pages[path]
     def system_path(self): return SYS
     def manager_path(self): return MGR
 
@@ -86,6 +89,18 @@ class HealthTest(unittest.TestCase):
     def test_unknown_state_is_not_a_problem(self):
         h = health(hpe("OK", {"Network": "Unknown"}, []))
         self.assertEqual((h["problems"], h["parts"][0]["health"]), ([], "Unknown"))
+
+    def test_ilo4_pages_and_summary(self):
+        log = SYS + "/LogServices/IML/"
+        page = lambda a, b: {"Items": [entry(i, "Critical", "Fan 3 failed" if i == 3 else f"m{i}", f"2026-01-0{i}T00:00:00Z", Repaired=False)
+                                       for i in range(a, b)], "Members": [{}] * (b - a), "Members@odata.count": 5}
+        b = FakeBmc({SYS: {"@odata.id": SYS + "/", "Status": {"Health": "Critical"}, "Oem": {"Hp": {}, "Hpe": {}}},
+                     log: {"Entries": {"@odata.id": log + "Entries/"}}, log + "Entries/?$expand=.": page(1, 3),
+                     log + "Entries/?page=2": page(3, 5), log + "Entries/?page=3": page(5, 6),
+                     "/json/health_summary": {"fans_status": "OP_STATUS_FAILED", "cpu_status": "OP_STATUS_OK", "fans_redundancy": "NOT_REDUNDANT"}})
+        h = health(b)
+        self.assertEqual([e["id"] for e in h["events"]], ["5", "4", "3", "2", "1"])
+        self.assertEqual((len(h["problems"]), h["problems"][0]["message"], h["parts"][0]["detail"]), (1, "Fan 3 failed", "Not redundant"))
 
     def test_unreadable_log_is_reported_not_hidden(self):
         b = dell("Critical", {"SELRollupStatus": "Error"}, [entry("F", "Critical", PCI)], [])

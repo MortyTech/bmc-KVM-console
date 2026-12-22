@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from .redfish import RedfishError
 
 GiB = 1024 ** 3
+ILO4_PARALLEL = 2   # more parallel requests make an iLO 4 drop some of them
 
 
 def _id(o):
@@ -28,13 +29,16 @@ def _s(v):
 
 
 class _Fetch:
-    def __init__(self, rf, pool):
-        self.rf, self.pool = rf, pool
+    def __init__(self, rf, pool, ilo4=False):
+        self.rf, self.pool, self.ilo4 = rf, pool, ilo4
+        self.failed = []   # resources the BMC did not answer for (a missing resource is not a failure)
 
-    def one(self, path):
+    def one(self, path, **kw):
         try:
-            return self.rf._req("GET", path)
-        except RedfishError:
+            return self.rf._req("GET", path, **kw)
+        except RedfishError as e:
+            if str(e).startswith("unreachable"):
+                self.failed.append(path)
             return None
 
     def many(self, paths):
@@ -45,8 +49,14 @@ class _Fetch:
         supported by iDRAC 9 and iLO 5); members that come back unexpanded are fetched one by one."""
         if not path:
             return []
-        d = self.one(path + "?$expand=.") or self.one(path)
-        ms = (d or {}).get("Members", [])
+        if self.ilo4:   # cannot expand, but its old format contains the members of some collections
+            d = self.one(path, legacy=True) or {}
+            ms = d.get("Items") or []
+            if len(ms) < d.get("Members@odata.count", 0):
+                ms = d.get("Members", [])
+        else:
+            d = self.one(path + "?$expand=.") or self.one(path)
+            ms = (d or {}).get("Members", [])
         full = [m for m in ms if isinstance(m, dict) and len(m) > 1]
         if len(full) == len(ms):
             return full
@@ -99,7 +109,7 @@ def _std_storage(f, sysd):
 
 
 def _hpe_smart_storage(f, sysd):
-    path = sysd["@odata.id"] + "/SmartStorage/ArrayControllers"
+    path = sysd["@odata.id"].rstrip("/") + "/SmartStorage/ArrayControllers"
     out = []
     for c in f.members(path):
         if not c:
@@ -116,7 +126,7 @@ def _hpe_smart_storage(f, sysd):
                 "raid": "RAID" + str(v["Raid"]) if v.get("Raid") is not None else None,
                 "capacity_gb": round((v.get("CapacityMiB") or 0) / 1024, 1) or None,
                 "health": _health(v),
-                "drives": [loc.get(_id(m), _id(m).rsplit("/", 1)[-1]) for m in (dd or {}).get("Members", [])],
+                "drives": [loc.get(_id(m), _id(m).rstrip("/").rsplit("/", 1)[-1]) for m in (dd or {}).get("Members", [])],
             })
         out.append({
             "name": c.get("Model") or c.get("Name"),
@@ -184,7 +194,8 @@ def _std_network(f, sysd, chassis, pcie_names):
 
 def _hpe_network(f, sysd):
     out = []
-    for a in f.members(sysd["@odata.id"] + "/BaseNetworkAdapters"):
+    base = sysd["@odata.id"].rstrip("/")
+    for a in f.members(base + "/BaseNetworkAdapters") or f.members(base + "/NetworkAdapters"):   # the latter: iLO 4
         if not a:
             continue
         ports = [{
@@ -243,16 +254,17 @@ def _hpe_pcie(f, sysd, chassis):
         if d:
             fw[d.get("Name")] = d
     seen, out = set(), []
-    for d in f.members(sysd["@odata.id"] + "/PCIDevices"):
+    for d in f.members(sysd["@odata.id"].rstrip("/") + "/PCIDevices"):
         if not d:
             continue
-        key = (d.get("Name"), d.get("LocationString"))
+        slot = d.get("LocationString") or d.get("DeviceLocation")   # the latter: iLO 4
+        key = (d.get("Name"), slot)
         if key in seen:
             continue
         seen.add(key)
         c = fw.get(d.get("Name")) or {}
         out.append({
-            "name": d.get("Name"), "type": d.get("DeviceType"), "slot": d.get("LocationString"),
+            "name": d.get("Name"), "type": d.get("DeviceType"), "slot": slot,
             "id": d.get("StructuredName"), "firmware": c.get("FirmwareVersion"),
             "health": _health(c),
         })
@@ -263,8 +275,9 @@ def inventory(rf):
     rf.login()
     sysd = rf._req("GET", rf.system_path())
     oem = sysd.get("Oem") or {}
-    with ThreadPoolExecutor(8) as pool:
-        f = _Fetch(rf, pool)
+    ilo4 = rf.is_ilo4(sysd)
+    with ThreadPoolExecutor(ILO4_PARALLEL if ilo4 else 8) as pool:
+        f = _Fetch(rf, pool, ilo4)
         chassis = f.one(_id(((sysd.get("Links") or {}).get("Chassis") or [{}])[0])) or {}
         errors = []
         try:
@@ -290,4 +303,6 @@ def inventory(rf):
         except Exception as e:
             network = []
             errors.append(f"network: {e}")
+    if f.failed:
+        errors.append(f"incomplete: the BMC did not answer {len(f.failed)} of the requests, try Refresh")
     return {"storage": storage, "network": network, "pcie": pcie, "errors": errors}

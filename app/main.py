@@ -248,7 +248,8 @@ async def open_console(sid: int, request: Request, web: bool = False):
     r = _row(sid)
     rf = _client(r)
     try:
-        brand = await asyncio.to_thread(lambda: rf.status()["brand"])
+        st = await asyncio.to_thread(rf.status)
+        brand = st["brand"]
     except RedfishError as e:
         raise HTTPException(502, str(e))
     finally:
@@ -265,7 +266,7 @@ async def open_console(sid: int, request: Request, web: bool = False):
     from urllib.parse import quote
     if web:   # the BMC's own web UI, logged in through the same proxy
         return {"url": f"https://{host}:{p.port}/__bmc_web"}
-    q = f"?name={quote(r['name'])}" if sess.entry == "/__viewer" else ""
+    q = f"?name={quote(r['name'])}" + ("&ilo=4" if st["ilo4"] else "") if sess.entry == "/__viewer" else ""
     return {"url": f"https://{host}:{p.port}{sess.entry}{q}"}
 
 

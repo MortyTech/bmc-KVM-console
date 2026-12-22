@@ -1,6 +1,6 @@
 # bmc-KVM-console
 
-A small web panel to manage the BMCs of mixed-brand servers (Dell iDRAC 9, HPE iLO 5) from one place,
+A small web panel to manage the BMCs of mixed-brand servers (Dell iDRAC 9, HPE iLO 4 and 5) from one place,
 without Java, vendor login pages or per-brand tools.
 
 ![Server list](docs/screenshots/list.png)
@@ -33,10 +33,11 @@ Servers are added in the web UI (address, port, user, password), not in a config
 | Brand | Management | Console |
 |---|---|---|
 | Dell iDRAC 9 | Redfish | own viewer ([noVNC](https://github.com/novnc/noVNC) based) |
-| HPE iLO 5 | Redfish (+ iLO SmartStorage / BaseNetworkAdapters for disks and NICs) | own viewer around the iLO's own console engine |
+| HPE iLO 4 (firmware 2.70+ for the console), iLO 5 | Redfish (+ iLO SmartStorage / BaseNetworkAdapters for disks and NICs) | own viewer around the iLO's own console engine |
 
-Tested on Dell PowerEdge R740 / R750xs (iDRAC 9) and HPE ProLiant DL380 Gen10 (iLO 5). iDRAC 8, iLO 4 and
-iLO 6 are not tested. Supermicro is not supported yet.
+Tested on Dell PowerEdge R740 / R750xs (iDRAC 9) and HPE ProLiant DL380 Gen10 (iLO 5). iLO 4 is tested
+on a DL380 Gen9 (firmware 2.82): it reports only CPU load and has no graceful restart. iDRAC 8 and iLO 6 are
+not tested. Supermicro is not supported yet.
 
 ## Screenshots
 

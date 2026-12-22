@@ -6,6 +6,7 @@ entries as "not repaired" on healthy servers, so an entry only explains a part t
 Times are the BMC's own clock, without its UTC offset (which is often not set correctly).
 """
 import re
+from concurrent.futures import ThreadPoolExecutor
 
 from .redfish import RedfishError
 
@@ -27,6 +28,14 @@ HPE_PARTS = {
 }
 EVENT_LOG = "Event log"
 BAD = ("Critical", "Warning")   # anything else (a part can be "Unknown" while the server boots) is not a problem
+# iLO 4 has no AggregateHealthStatus; the summary of its web UI has the same information
+ILO4_PARTS = {
+    "power_supplies_status": "PowerSupplies", "fans_status": "Fans", "temperature_status": "Temperatures",
+    "mem_status": "Memory", "cpu_status": "Processors", "storage_status": "Storage",
+    "battery_status": "SmartStorageBattery", "nic_status": "Network", "ext_hlth_status": "BiosOrHardwareHealth",
+}
+ILO4_STATUS = {"OP_STATUS_OK": "OK", "OP_STATUS_DEGRADED": "Warning", "OP_STATUS_FAILED": "Critical",
+               "OP_STATUS_CRITICAL": "Critical"}
 SEVERITY = {"ok": "OK", "degraded": "Warning", "warning": "Warning", "error": "Critical", "critical": "Critical"}
 
 
@@ -45,7 +54,14 @@ def _entry(e):
 def _entries(rf, service):
     """Entries of a log service, newest first."""
     path = _service(rf, service)["Entries"]["@odata.id"]
-    ms = rf._req("GET", path + "?$expand=." if service.endswith("IML/") else path).get("Members", [])
+    d = rf._req("GET", path + "?$expand=." if service.endswith("IML/") else path, legacy=True)
+    ms = d.get("Members", [])
+    if d.get("Items"):   # iLO 4: full entries, 30 per page
+        ms, total = d["Items"], d.get("Members@odata.count") or 0
+        pages = range(2, -(-total // len(ms)) + 1)
+        with ThreadPoolExecutor(4) as ex:
+            for more in ex.map(lambda n: rf._req("GET", f"{path}?page={n}", legacy=True), pages):
+                ms = ms + (more.get("Items") or [])
     out = [_entry(m) for m in ms if len(m) > 1]
     if len(out) < len(ms):
         raise RedfishError("the BMC did not return the log entries")
@@ -86,6 +102,15 @@ def _component(message, names):
     return names.get(("slot", m[1])) if m else None
 
 
+def _ilo4_parts(rf):
+    s = rf.ilo_json("/json/health_summary")
+    agg = {part: {"Status": {"Health": ILO4_STATUS.get(s[k], "Unknown")}} for k, part in ILO4_PARTS.items() if s.get(k)}
+    for k, name in (("fans_redundancy", "FanRedundancy"), ("power_supplies_redundancy", "PowerSupplyRedundancy")):
+        if s.get(k):
+            agg[name] = s[k].replace("_", " ").capitalize()
+    return agg
+
+
 def _problem(component, severity, entry, events):
     same = [e["time"] for e in events if entry and e["message"] == entry["message"] and e["time"]]
     return {"component": component, "severity": severity, "message": entry and entry["message"],
@@ -112,6 +137,8 @@ def health(rf):
 
     if "Hpe" in sysd["Oem"]:
         agg = sysd["Oem"]["Hpe"].get("AggregateHealthStatus") or {}
+        if rf.is_ilo4(sysd):
+            agg = read("part states", lambda: _ilo4_parts(rf), {})
         parts = []
         for key, (label, words) in HPE_PARTS.items():
             h = ((agg.get(key) or {}).get("Status") or {}).get("Health")
